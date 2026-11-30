@@ -27,6 +27,13 @@ export class ApiError extends Error {
   get isNetwork() {
     return this.status === 0 || this.status >= 500;
   }
+  // 404 dari server LensAjar sering berarti "objek/topik itu belum ada
+  // di katalog microservice" (server masih versi demo yang minim), bukan
+  // error jaringan beneran. Supaya fitur scan & materi tetap jalan mulus,
+  // kasus ini juga dianggap layak fallback ke katalog offline di HP.
+  get isFallbackWorthy() {
+    return this.isNetwork || this.status === 404;
+  }
 }
 
 export async function request(path, { method = "GET", body, timeout = TIMEOUT_MS } = {}) {
@@ -72,7 +79,7 @@ export async function scanObject(objectName) {
     const data = await request("/scan", { method: "POST", body: { object: objectName } });
     return { ...normalizeScan(data, objectName), source: "server" };
   } catch (e) {
-    if (!(e instanceof ApiError) || !e.isNetwork) throw e;
+    if (!(e instanceof ApiError) || !e.isFallbackWorthy) throw e;
     const local = recognizeLocal(objectName);
     if (!local) throw new ApiError(`Objek '${objectName}' belum dikenali (mode offline)`, 404);
     return { ...local, source: "offline", notice: e.message };
@@ -94,7 +101,7 @@ export async function getContent(topic) {
       source: "server",
     };
   } catch (e) {
-    if (!(e instanceof ApiError) || !e.isNetwork) throw e;
+    if (!(e instanceof ApiError) || !e.isFallbackWorthy) throw e;
     const local = findModule(topic);
     if (!local) throw new ApiError("Konten belum tersedia untuk topik ini", 404);
     return { ...local, topic: local.title, source: "offline", notice: e.message };
