@@ -1,19 +1,23 @@
-import { useEffect, useState } from "react";
-import { View, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { View, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform, StyleSheet, Alert } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useFocusEffect } from "@react-navigation/native";
+import * as ImagePicker from "expo-image-picker";
 import { T, Card, Chip, StateView, SourceBadge } from "../../src/components/ui";
 import Mascot from "../../src/components/Mascot";
 import TopicRow from "../../src/components/TopicRow";
 import { scanObject } from "../../src/services/ApiService";
+import { recognizeImage, VisionError } from "../../src/services/VisionService";
 import { useAuth } from "../../src/lib/auth";
 import { validateObjectName } from "../../src/lib/validation";
-import { OBJECTS } from "../../src/lib/catalog";
+import { OBJECTS, recognizeLocal } from "../../src/lib/catalog";
 import { COLORS, FONTS, GRADIENTS, SHADOW } from "../../src/lib/theme";
 
-// Scan Objek: ketik nama benda (kamera menyusul) -> Topik Kandidat
+// Scan Objek: tawarkan pilihan Kamera / Galeri -> Imagga kenali tag -> Topik Kandidat.
+// Ketik nama / pilih chip tetap tersedia sebagai cadangan manual.
 export default function Scan() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
@@ -50,11 +54,63 @@ export default function Scan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.q]);
 
+  // Scan dari foto (kamera/galeri): foto -> Imagga (tag objek) -> tag yang
+  // cocok dengan katalog kita dipakai sebagai "nama objek", lalu diproses
+  // lewat alur yang sama seperti scan via ketik (run()).
+  const pickAndRecognize = async (source) => {
+    setHint("");
+    const perm =
+      source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setHint(`Izin akses ${source === "camera" ? "kamera" : "galeri"} ditolak`);
+      return;
+    }
+
+    const picked =
+      source === "camera"
+        ? await ImagePicker.launchCameraAsync({ quality: 0.5 })
+        : await ImagePicker.launchImageLibraryAsync({ quality: 0.5, mediaTypes: ["images"] });
+    if (picked.canceled || !picked.assets?.length) return;
+
+    setResult(null);
+    setText("");
+    setError("");
+    setStatus("loading");
+    try {
+      const tags = await recognizeImage(picked.assets[0].uri);
+      const match = tags.find((t) => recognizeLocal(t.tag));
+      if (!match) {
+        const preview = tags.slice(0, 3).map((t) => t.tag).join(", ") || "-";
+        setError(`Objek pada foto belum dikenali otomatis (terdeteksi: ${preview}). Coba foto lain atau ketik manual.`);
+        setStatus("error");
+        return;
+      }
+      await run(match.tag);
+    } catch (e) {
+      setError(e instanceof VisionError ? e.message : e.message || "Gagal menganalisis foto");
+      setStatus("error");
+    }
+  };
+
+  // Setiap tab Scan dibuka/difokus (bukan lewat shortcut "Topik untuk kamu"
+  // yang kirim ?q=...), langsung buka kamera -- user tidak perlu tap tombol
+  // kamera dulu. Kalau user batal/tutup kamera, jatuh ke tampilan manual
+  // (ketik/pilih chip) sebagai cadangan.
+  useFocusEffect(
+    useCallback(() => {
+      if (!params.q) pickAndRecognize("camera");
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [params.q])
+  );
+
   const saved = result && learning.collection.some((c) => c.id === result.detected.id);
   const reset = () => {
     setResult(null);
     setStatus("idle");
     setText("");
+    pickAndRecognize("camera");
   };
 
   return (
@@ -79,7 +135,7 @@ export default function Scan() {
               </View>
             )}
 
-            {status === "loading" && <StateView title={`Mengenali "${text}"...`} />}
+            {status === "loading" && <StateView title={text ? `Mengenali "${text}"...` : "Menganalisis foto..."} />}
 
             {status === "error" && (
               <StateView type="error" title="Belum berhasil" message={error} onRetry={text ? () => run(text) : undefined} />
@@ -138,10 +194,10 @@ export default function Scan() {
                 autoCapitalize="none"
               />
               <View style={styles.composerRow}>
-                <Pressable style={styles.tool} onPress={() => setHint("Scan kamera akan hadir di versi berikutnya 📷")} accessibilityLabel="Kamera">
+                <Pressable style={styles.tool} onPress={() => pickAndRecognize("camera")} accessibilityLabel="Kamera">
                   <Ionicons name="camera-outline" size={18} color={COLORS.muted} />
                 </Pressable>
-                <Pressable style={styles.tool} onPress={() => setHint("Unggah foto akan hadir di versi berikutnya 🖼️")} accessibilityLabel="Galeri">
+                <Pressable style={styles.tool} onPress={() => pickAndRecognize("gallery")} accessibilityLabel="Galeri">
                   <Ionicons name="image-outline" size={18} color={COLORS.muted} />
                 </Pressable>
                 <T size={11} color={COLORS.muted} style={{ flex: 1 }} numberOfLines={1}>{hint}</T>

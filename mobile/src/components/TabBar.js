@@ -26,10 +26,30 @@ export default function TabBar({ state, descriptors, navigation, emitter, naviga
         const { options } = descriptors[route.key];
         const label = options.title ?? route.name;
         const icon = ICONS[route.name] || "ellipse";
+        const isScan = route.name === "scan";
         const onPress = () => {
           const e = emit({ type: "tabPress", target: route.key, canPreventDefault: true });
           if (!focused && !e?.defaultPrevented) go(route);
         };
+        // Scan adalah fitur utama aplikasi, jadi tombolnya dibuat menonjol
+        // (bulat, warna primary) meski posisinya kini di tengah tab bar.
+        if (isScan) {
+          return (
+            <Pressable
+              key={route.key}
+              onPress={onPress}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: focused }}
+              accessibilityLabel={label}
+              style={styles.scanWrap}
+            >
+              <View style={[styles.scanBubble, focused && styles.scanBubbleActive]}>
+                <Ionicons name={icon} size={24} color="#fff" />
+              </View>
+              <T w={focused ? "bold" : "semibold"} size={11} color={focused ? COLORS.text : COLORS.muted}>{label}</T>
+            </Pressable>
+          );
+        }
         return (
           <Pressable
             key={route.key}
@@ -62,4 +82,15 @@ const styles = StyleSheet.create({
   },
   item: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8, borderRadius: 22, gap: 2 },
   active: { backgroundColor: COLORS.primarySoft },
+  scanWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, marginTop: -22 },
+  scanBubble: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.muted,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOW,
+  },
+  scanBubbleActive: { backgroundColor: COLORS.primary },
 });
