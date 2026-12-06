@@ -20,6 +20,8 @@ import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { T, Card, Chip, Button, StateView, SourceBadge } from "../../src/components/ui";
 import Mascot from "../../src/components/Mascot";
 import TopicRow from "../../src/components/TopicRow";
+import ContentTypeBar from "../../src/components/ContentTypeBar";
+import { buildContentItems, countByType, filterItems, groupBySubject, typeOf } from "../../src/lib/contentItems";
 import { scanObject, scanImage } from "../../src/services/ApiService";
 import { useAuth } from "../../src/lib/auth";
 import { validateObjectName } from "../../src/lib/validation";
@@ -284,15 +286,19 @@ export default function Scan() {
 
 // ---------------- Hasil: foto + daftar rekomendasi ----------------
 function ResultView({ result, photo, bottomSpace, saved, onSave, isDone, onAgain }) {
-  // Kelompokkan per mapel, urutan sesuai kemunculan
-  const groups = useMemo(() => {
-    const map = new Map();
-    for (const t of result.candidate_topics) {
-      if (!map.has(t.subject)) map.set(t.subject, []);
-      map.get(t.subject).push(t);
-    }
-    return [...map.entries()];
-  }, [result]);
+  const [filter, setFilter] = useState("semua");
+
+  // Topik kandidat -> daftar konten (modul, kuis, artikel, video)
+  const items = useMemo(() => buildContentItems(result.candidate_topics), [result]);
+  const counts = useMemo(() => countByType(items), [items]);
+  const subjectCount = useMemo(() => new Set(result.candidate_topics.map((t) => t.subject)).size, [result]);
+  // Kelompokkan per mapel setelah disaring jenis kontennya
+  const groups = useMemo(() => groupBySubject(filterItems(items, filter)), [items, filter]);
+
+  const open = (item) => {
+    if (item.url) Linking.openURL(item.url).catch(() => {});
+    else openTopic(item.topic, result.detected.name); // modul & kuis dibuka di halaman materi
+  };
 
   return (
     <LinearGradient colors={GRADIENTS.haze} style={{ flex: 1 }}>
@@ -310,7 +316,7 @@ function ResultView({ result, photo, bottomSpace, saved, onSave, isDone, onAgain
               <T size={12} color={COLORS.muted}>Benda dikenali</T>
               <T w="black" size={21}>{result.detected.name}</T>
               <T size={12} color={COLORS.primary} w="semibold">
-                {result.candidate_topics.length} rekomendasi · {groups.length} mapel
+                {items.length} konten · {subjectCount} mapel
               </T>
             </View>
             <Pressable onPress={onSave} style={[styles.save, saved && { backgroundColor: COLORS.primary }]} accessibilityLabel="Simpan ke koleksi">
@@ -319,32 +325,40 @@ function ResultView({ result, photo, bottomSpace, saved, onSave, isDone, onAgain
           </Card>
 
           <T w="black" size={18} style={{ marginTop: 22 }}>Mau belajar apa dari {result.detected.name.toLowerCase()}?</T>
-          <T size={13} color={COLORS.muted} style={{ marginBottom: 12 }}>Pilih salah satu topik di bawah ini</T>
+          <T size={13} color={COLORS.muted} style={{ marginBottom: 12 }}>Pilih jenis konten, lalu topiknya</T>
 
-          {result.candidate_topics.length === 0 ? (
-            <StateView type="empty" message="Belum ada topik untuk benda ini." />
-          ) : (
-            groups.map(([subject, topics]) => {
-              const s = subjectStyle(subject);
-              return (
-                <View key={subject} style={{ marginBottom: 8 }}>
-                  <View style={[styles.subjectTag, { backgroundColor: s.soft }]}>
-                    <Ionicons name={s.icon} size={13} color={s.color} />
-                    <T w="bold" size={12} color={s.color}>{subject}</T>
+          {items.length > 0 && <ContentTypeBar value={filter} onChange={setFilter} counts={counts} />}
+
+          <View style={{ marginTop: 14 }}>
+            {items.length === 0 ? (
+              <StateView type="empty" message="Belum ada topik untuk benda ini." />
+            ) : groups.length === 0 ? (
+              <StateView type="empty" message={`Belum ada ${typeOf(filter)?.label.toLowerCase()} untuk benda ini.`} />
+            ) : (
+              groups.map(([subject, rows]) => {
+                const s = subjectStyle(subject);
+                return (
+                  <View key={subject} style={{ marginBottom: 8 }}>
+                    <View style={[styles.subjectTag, { backgroundColor: s.soft }]}>
+                      <Ionicons name={s.icon} size={13} color={s.color} />
+                      <T w="bold" size={12} color={s.color}>{subject}</T>
+                    </View>
+                    {rows.map((it) => (
+                      <TopicRow
+                        key={it.key}
+                        item={{ ...it.topic, topic: it.title }}
+                        kind={typeOf(it.type)}
+                        trailing={it.type === "modul" ? "check" : "chevron"}
+                        done={it.type === "modul" && isDone(it.topic.id)}
+                        note={it.meta}
+                        onPress={() => open(it)}
+                      />
+                    ))}
                   </View>
-                  {topics.map((t) => (
-                    <TopicRow
-                      key={t.id}
-                      item={t}
-                      done={isDone(t.id)}
-                      note={t.reason || `${t.level || "SD"} · ${t.minutes || 5} menit`}
-                      onPress={() => openTopic(t, result.detected.name)}
-                    />
-                  ))}
-                </View>
-              );
-            })
-          )}
+                );
+              })
+            )}
+          </View>
 
           <Button title="Foto benda lain" icon="camera" onPress={onAgain} style={{ marginTop: 8 }} />
         </ScrollView>
