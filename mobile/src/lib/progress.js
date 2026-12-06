@@ -20,11 +20,15 @@ export function addCompletion(state, { moduleId, subject, score, total }, now = 
   return { ...state, completions: [entry, ...state.completions] };
 }
 
+// object.topics (opsional) = daftar rekomendasi hasil scan foto, disimpan
+// supaya objek di luar katalog tetap punya topik di halaman Koleksi.
 export function toggleCollection(state, object) {
   const exists = state.collection.some((c) => c.id === object.id);
+  const entry = { id: object.id, name: object.name, emoji: object.emoji, at: new Date().toISOString() };
+  if (object.topics?.length) entry.topics = object.topics;
   const collection = exists
     ? state.collection.filter((c) => c.id !== object.id)
-    : [{ id: object.id, name: object.name, emoji: object.emoji, at: new Date().toISOString() }, ...state.collection];
+    : [entry, ...state.collection];
   return { ...state, collection };
 }
 
@@ -70,7 +74,8 @@ export function summarize(state, { dailyGoal = 3, now = new Date() } = {}) {
     today: { count: activity.get(todayKey) || 0, goal: dailyGoal },
     scansTotal: state.scans.length,
     modulesCompleted: doneIds.size,
-    modulesTotal: MODULES.length,
+    // topik AI (id "ai-...") ikut dihitung supaya tidak muncul "20 dari 18"
+    modulesTotal: MODULES.length + [...doneIds].filter((id) => String(id).startsWith("ai-")).length,
     collectionCount: state.collection.length,
     quizAverage,
     bySubject,

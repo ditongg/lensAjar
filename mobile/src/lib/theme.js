@@ -47,6 +47,9 @@ export const SUBJECTS = {
   Kimia: { color: "#1FA5E0", soft: "#E1F3FC", icon: "flask" },
   "Bahasa Indonesia": { color: "#E6506E", soft: "#FDE8EC", icon: "book" },
   IPS: { color: "#E0A100", soft: "#FFF5D9", icon: "earth" },
+  PJOK: { color: "#0E9F8E", soft: "#DDF5F1", icon: "football" },
+  "Bahasa Inggris": { color: "#3D7BEA", soft: "#E3ECFD", icon: "language" },
+  "Seni Budaya": { color: "#C04FD6", soft: "#F6E6FA", icon: "color-palette" },
 };
 
 export const subjectStyle = (s) => SUBJECTS[s] || { color: COLORS.primary, soft: COLORS.primarySoft, icon: "book" };

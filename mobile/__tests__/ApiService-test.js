@@ -62,3 +62,52 @@ describe("ApiService (LensAjar API)", () => {
     await expect(Api.login("a@b.co", "x")).rejects.toMatchObject({ status: 401, message: "Email atau kata sandi salah" });
   });
 });
+
+describe("ApiService scan foto (kamera)", () => {
+  beforeEach(() => {
+    global.fetch = jest.fn();
+    Api.setAuthToken(null);
+  });
+
+  test("scanImage mengirim POST /scan/image berisi base64 dan membawa banyak rekomendasi", async () => {
+    fetch.mockReturnValue(
+      ok({
+        object: "Bola",
+        detected: { id: "bola", name: "Bola", emoji: "⚽" },
+        candidate_topics: [
+          { id: "bangun-ruang", topic: "Bangun Ruang", subject: "Matematika" },
+          { id: "ai-bola-aturan-sepak-bola", topic: "Aturan Sepak Bola", subject: "PJOK", reason: "Bola dipakai main sepak bola", ai: true },
+        ],
+      })
+    );
+    const res = await Api.scanImage("QUJD");
+    const [url, opt] = fetch.mock.calls[0];
+    expect(url).toBe("https://imut.stei.site/api/scan/image");
+    expect(JSON.parse(opt.body)).toEqual({ image: "QUJD", mimeType: "image/jpeg" });
+    expect(res.detected.id).toBe("bola");
+    expect(res.candidate_topics).toHaveLength(2);
+    expect(res.candidate_topics[1]).toMatchObject({ subject: "PJOK", ai: true, reason: "Bola dipakai main sepak bola" });
+  });
+
+  test("scanImage tidak memakai data offline: error 503 diteruskan", async () => {
+    fetch.mockReturnValue(fail(503, { error: "Pengenalan foto belum aktif" }));
+    await expect(Api.scanImage("QUJD")).rejects.toMatchObject({ status: 503 });
+  });
+
+  test("getContent topik AI mengirim judul & mapel lewat query", async () => {
+    fetch.mockReturnValue(ok({ id: "ai-bola-x", title: "Aturan Sepak Bola", subject: "PJOK", quiz: [] }));
+    await Api.getContent("ai-bola-x", { title: "Aturan Sepak Bola", subject: "PJOK", object: "Bola" });
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://imut.stei.site/api/content/ai-bola-x?title=Aturan%20Sepak%20Bola&subject=PJOK&object=Bola"
+    );
+  });
+
+  test("getContent topik AI saat offline -> materi dasar dari meta", async () => {
+    fetch.mockRejectedValue(new TypeError("Network request failed"));
+    const res = await Api.getContent("ai-bola-x", { title: "Aturan Sepak Bola", subject: "PJOK", reason: "Bola dipakai main sepak bola" });
+    expect(res.source).toBe("offline");
+    expect(res.title).toBe("Aturan Sepak Bola");
+    expect(res.summary).toBe("Bola dipakai main sepak bola");
+    expect(res.quiz).toEqual([]);
+  });
+});

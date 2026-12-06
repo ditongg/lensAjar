@@ -1,6 +1,6 @@
 const express = require("express");
 const app = express();
-app.use(express.json({ limit: "5mb" }));
+app.use(express.json({ limit: "6mb" }));
 
 const PORT = process.env.PORT || 80;
 const API_KEY = process.env.API_KEY || "lensajar-demo-key";
@@ -148,12 +148,149 @@ function findModule(key) {
   return MODULES.find((m) => m.id === k || norm(m.title) === k) || null;
 }
 
-function findObject(label) {
+function findObject(label, { exactOnly = false } = {}) {
   const q = norm(label);
   if (!q) return null;
   const exact = (o) => o.id === q.replace(/ /g, "-") || norm(o.name) === q || o.aliases.includes(q);
   const loose = (o) => q.includes(norm(o.name)) || o.aliases.some((a) => q.includes(a));
-  return OBJECTS.find(exact) || OBJECTS.find(loose) || null;
+  return OBJECTS.find(exact) || (exactOnly ? null : OBJECTS.find(loose)) || null;
+}
+
+// ===================================================================
+// Pengenalan objek dari FOTO (vision AI) + rekomendasi lintas mapel
+// -------------------------------------------------------------------
+// Memakai Gemini API (REST, tanpa library tambahan; Node 18 sudah punya
+// fetch). Isi GEMINI_API_KEY di docker-compose.yml / environment.
+// Kalau key kosong, endpoint foto membalas 503 dan aplikasi mobile
+// otomatis beralih ke "pilih/ketik nama benda" secara manual.
+// ===================================================================
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+// Mapel yang dikenali aplikasi (warna & ikon ada di mobile/src/lib/theme.js)
+const SUBJECTS = ["Matematika", "Fisika", "Biologi", "Kimia", "PJOK", "IPS", "Bahasa Indonesia", "Bahasa Inggris", "Seni Budaya"];
+
+const slug = (s) => norm(s).replace(/ /g, "-").replace(/-+/g, "-").slice(0, 60);
+
+// Cache sederhana di memori supaya topik AI yang sama tidak dibuat ulang
+const AI_CONTENT = new Map(); // id -> konten modul
+const AI_TOPIC_META = new Map(); // id -> { title, subject, level, minutes, reason, object }
+const remember = (map, key, value, max = 500) => {
+  if (map.size >= max) map.delete(map.keys().next().value);
+  map.set(key, value);
+};
+
+async function askGemini(parts, { timeoutMs = 25000 } = {}) {
+  if (!GEMINI_API_KEY) {
+    const err = new Error("Pengenalan foto belum aktif: GEMINI_API_KEY belum diisi di server");
+    err.status = 503;
+    throw err;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(GEMINI_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
+      }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = new Error(data?.error?.message || `Gemini error (${res.status})`);
+      err.status = 502;
+      throw err;
+    }
+    const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+    return parseJson(text);
+  } catch (e) {
+    if (e.name === "AbortError") {
+      const err = new Error("AI terlalu lama merespons, coba lagi");
+      err.status = 504;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseJson(text) {
+  const clean = String(text || "").replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  try {
+    return JSON.parse(clean);
+  } catch {
+    const m = clean.match(/\{[\s\S]*\}/);
+    if (m) return JSON.parse(m[0]);
+    const err = new Error("Jawaban AI tidak bisa dibaca");
+    err.status = 502;
+    throw err;
+  }
+}
+
+const TOPICS_RULES = `
+Buat 4 sampai 6 rekomendasi topik belajar dari benda itu, untuk siswa SD/SMP di Indonesia.
+Aturan:
+- Topik harus berasal dari minimal 3 mata pelajaran berbeda.
+- Satu mapel boleh punya lebih dari satu topik bila memang relevan
+  (contoh bola: Matematika "Bangun ruang bola", PJOK "Aturan permainan sepak bola",
+  PJOK "Standar ukuran dan berat bola resmi", Fisika "Gaya dan pantulan bola").
+- "subject" WAJIB salah satu dari: ${SUBJECTS.join(", ")}.
+- "title" singkat (maks 6 kata), bahasa Indonesia.
+- "reason" satu kalimat sederhana: kenapa benda ini nyambung dengan topik itu.
+- "level" "SD" atau "SMP". "minutes" angka 4 sampai 8.`;
+
+function sanitizeTopics(list, objectName) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : [])
+    .map((t) => {
+      const title = String(t?.title || t?.topic || "").trim().slice(0, 60);
+      if (!title) return null;
+      const subject = SUBJECTS.includes(t.subject) ? t.subject : "IPS";
+      const id = `ai-${slug(objectName)}-${slug(title)}`;
+      if (seen.has(id)) return null;
+      seen.add(id);
+      const topic = {
+        id,
+        topic: title,
+        subject,
+        level: t.level === "SMP" ? "SMP" : "SD",
+        minutes: Math.min(8, Math.max(4, Number(t.minutes) || 5)),
+        reason: String(t.reason || "").trim().slice(0, 160),
+        ai: true,
+      };
+      remember(AI_TOPIC_META, id, { ...topic, object: objectName });
+      return topic;
+    })
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+// Gabungkan modul katalog (punya kuis lengkap) dengan topik AI.
+// Topik katalog didahulukan; topik AI yang judulnya mirip dibuang.
+function mergeTopics(catalogObj, aiTopics) {
+  const fromCatalog = catalogObj
+    ? catalogObj.topics.map(findModule).filter(Boolean).map((m) => ({
+        id: m.id, topic: m.title, subject: m.subject, level: m.level, minutes: m.minutes,
+        reason: `Materi inti LensAjar tentang ${m.title.toLowerCase()}`,
+      }))
+    : [];
+  const titles = new Set(fromCatalog.map((t) => norm(t.topic)));
+  const extra = aiTopics.filter((t) => !titles.has(norm(t.topic)));
+  return [...fromCatalog, ...extra].slice(0, 8);
+}
+
+// Objek teks yang belum ada di katalog -> minta AI membuat topik
+async function topicsFromText(objectName) {
+  const out = await askGemini([
+    { text: `Benda: "${objectName}".${TOPICS_RULES}
+Balas HANYA JSON: {"name":"nama benda bahasa Indonesia","emoji":"satu emoji","topics":[{"title":"","subject":"","level":"","minutes":5,"reason":""}]}` },
+  ]);
+  return out;
 }
 
 // --- simple API key check (per Tugas 2/3 registry: auth method = API key) ---
@@ -167,53 +304,151 @@ function requireApiKey(req, res, next) {
 
 // Health check — used by Cloudflare Tunnel / uptime checks, no auth needed
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", service: "lensajar-core", time: new Date().toISOString() });
+  res.json({ status: "ok", service: "lensajar-core", vision: !!GEMINI_API_KEY, time: new Date().toISOString() });
 });
 
 // POST /api/scan
 // Body: { "object": "daun" }  (atau alias seperti "leaf")
 // Konteks: Pengenalan & Interaksi Objek (Object Recognition).
-// Saat ini pencocokan berbasis nama teks (bukan vision model), supaya
-// kontraknya mudah diintegrasikan kelompok lain lewat teks dulu.
-app.post("/api/scan", requireApiKey, (req, res) => {
-  const objectName = (req.body.object || "").trim();
+// Objek katalog dijawab langsung. Objek di luar katalog dibuatkan topik
+// oleh AI bila GEMINI_API_KEY tersedia.
+app.post("/api/scan", requireApiKey, async (req, res) => {
+  const objectName = String(req.body.object || "").trim().slice(0, 60);
 
   if (!objectName) {
     return res.status(400).json({ error: "Field 'object' is required" });
   }
 
   const obj = findObject(objectName);
-  if (!obj) {
+  if (obj) {
+    return res.json({
+      object: objectName,
+      detected: { id: obj.id, name: obj.name, emoji: obj.emoji },
+      candidate_topics: mergeTopics(obj, []),
+    });
+  }
+
+  if (!GEMINI_API_KEY) {
     return res.status(404).json({
       error: `Objek '${objectName}' belum dikenali`,
       known_objects: OBJECTS.map((o) => o.id),
     });
   }
 
-  const candidate_topics = obj.topics
-    .map(findModule)
-    .filter(Boolean)
-    .map((m) => ({ id: m.id, topic: m.title, subject: m.subject, level: m.level, minutes: m.minutes }));
+  try {
+    const ai = await topicsFromText(objectName);
+    const name = String(ai.name || objectName).trim();
+    const candidate_topics = sanitizeTopics(ai.topics, name);
+    if (!candidate_topics.length) return res.status(404).json({ error: `Belum ada topik untuk '${objectName}'` });
+    res.json({
+      object: objectName,
+      detected: { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
+      candidate_topics,
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
 
-  res.json({
-    object: objectName,
-    detected: { id: obj.id, name: obj.name, emoji: obj.emoji },
-    candidate_topics,
-  });
+// POST /api/scan/image
+// Body: { "image": "<base64 JPEG>", "mimeType": "image/jpeg" }
+// Foto dari kamera -> objek utama -> beberapa rekomendasi topik lintas mapel.
+app.post("/api/scan/image", requireApiKey, async (req, res) => {
+  const image = String(req.body.image || "").replace(/^data:image\/\w+;base64,/, "");
+  const mimeType = /^image\/(jpeg|png|webp)$/.test(req.body.mimeType) ? req.body.mimeType : "image/jpeg";
+
+  if (!image) return res.status(400).json({ error: "Field 'image' (base64) is required" });
+  if (image.length > 4_000_000) return res.status(413).json({ error: "Foto terlalu besar, perkecil dulu (maks ~3 MB)" });
+
+  try {
+    const ai = await askGemini([
+      { inlineData: { mimeType, data: image } },
+      { text: `Kenali SATU benda utama yang paling menonjol di foto ini.
+Jika tidak ada benda yang jelas (foto gelap, buram, atau kosong), isi "found": false.${TOPICS_RULES}
+Balas HANYA JSON:
+{"found":true,"name":"nama benda bahasa Indonesia","name_en":"nama benda bahasa Inggris","emoji":"satu emoji","confidence":0.0,
+ "topics":[{"title":"","subject":"","level":"SD","minutes":5,"reason":""}]}` },
+    ]);
+
+    if (ai.found === false || !ai.name) {
+      return res.status(422).json({ error: "Benda di foto belum terlihat jelas. Coba foto lebih dekat dan terang." });
+    }
+
+    const name = String(ai.name).trim().slice(0, 40);
+    // Kalau bendanya ada di katalog, pakai modul lengkap katalog juga
+    // (hanya cocok persis, supaya "jam tangan" tidak dianggap "jam dinding")
+    const catalogObj = findObject(name, { exactOnly: true }) || findObject(ai.name_en, { exactOnly: true });
+    const aiTopics = sanitizeTopics(ai.topics, name);
+    const candidate_topics = mergeTopics(catalogObj, aiTopics);
+
+    res.json({
+      object: name,
+      detected: catalogObj
+        ? { id: catalogObj.id, name: catalogObj.name, emoji: catalogObj.emoji }
+        : { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
+      confidence: Number(ai.confidence) || null,
+      candidate_topics,
+    });
+  } catch (e) {
+    console.error("[scan/image]", e.message);
+    res.status(e.status || 500).json({ error: e.message });
+  }
 });
 
 // GET /api/content/:topic
 // Konteks: Kurikulum & Konten Pembelajaran (Content Personalization).
 // :topic boleh berupa id modul (mis. "fotosintesis") atau judulnya.
-app.get("/api/content/:topic", requireApiKey, (req, res) => {
+// Untuk topik hasil AI (id "ai-..."), materi dibuat AI saat pertama dibuka
+// lalu disimpan di cache. Query opsional: ?title=&subject=&level=&object=
+app.get("/api/content/:topic", requireApiKey, async (req, res) => {
   const topic = decodeURIComponent(req.params.topic);
   const content = findModule(topic);
+  if (content) return res.json({ ...content, topic: content.title });
 
-  if (!content) {
+  if (AI_CONTENT.has(topic)) return res.json(AI_CONTENT.get(topic));
+
+  const meta = AI_TOPIC_META.get(topic) || {
+    title: req.query.title, subject: req.query.subject, level: req.query.level, object: req.query.object,
+  };
+  const title = String(meta.title || meta.topic || "").trim();
+  if (!title || !GEMINI_API_KEY) {
     return res.status(404).json({ error: `Konten belum tersedia untuk topik '${topic}'` });
   }
 
-  res.json({ ...content, topic: content.title });
+  try {
+    const subject = SUBJECTS.includes(meta.subject) ? meta.subject : "IPS";
+    const level = meta.level === "SMP" ? "SMP" : "SD";
+    const ai = await askGemini([
+      { text: `Buat materi singkat untuk siswa ${level} di Indonesia.
+Topik: "${title}" (mapel ${subject}), dikaitkan dengan benda "${meta.object || "di sekitar"}".
+Gunakan bahasa sederhana. Fakta harus benar; kalau ada angka standar (ukuran, aturan), pakai standar resmi yang umum dipakai.
+Balas HANYA JSON:
+{"summary":"2-3 kalimat","keyPoints":["3-4 poin pendek"],"activity":"1 kegiatan praktik aman di rumah/sekolah",
+ "quiz":[{"q":"pertanyaan","options":["A","B","C","D"],"answer":0}]}
+Buat tepat 3 soal kuis, "answer" adalah indeks jawaban benar (0-3).` },
+    ]);
+    const quiz = (Array.isArray(ai.quiz) ? ai.quiz : [])
+      .filter((q) => q?.q && Array.isArray(q.options) && q.options.length >= 2 && Number.isInteger(q.answer) && q.answer < q.options.length)
+      .slice(0, 3);
+    const out = {
+      id: topic,
+      title,
+      topic: title,
+      subject,
+      level,
+      minutes: Number(meta.minutes) || 5,
+      summary: String(ai.summary || ""),
+      keyPoints: (Array.isArray(ai.keyPoints) ? ai.keyPoints : []).map(String).slice(0, 5),
+      activity: String(ai.activity || ""),
+      quiz,
+      ai: true,
+      resources: [{ title: `Wikipedia: ${title}`, url: `https://id.wikipedia.org/w/index.php?search=${encodeURIComponent(title)}` }],
+    };
+    remember(AI_CONTENT, topic, out);
+    res.json(out);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
 });
 
 app.listen(PORT, () => {

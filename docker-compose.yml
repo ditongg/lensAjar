@@ -9,5 +9,9 @@ services:
     environment:
       - PORT=80
       - API_KEY=lensajar-demo-key
+      # Kunci Gemini API untuk mengenali benda dari foto kamera.
+      # Isi di file .env (sejajar file ini): GEMINI_API_KEY=xxxx
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
     mem_limit: 256m
     cpus: 0.5

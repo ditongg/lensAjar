@@ -30,6 +30,14 @@
         }
       ],
       [
+        "expo-camera",
+        {
+          "cameraPermission": "LensAjar memakai kamera untuk memotret benda di sekitarmu lalu mencarikan topik belajarnya.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#7B6CF6",

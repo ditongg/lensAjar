@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Screen, T, Card, StateView, Button } from "../../src/components/ui";
 import { useAuth } from "../../src/lib/auth";
 import { findObject, findModule } from "../../src/lib/catalog";
+import { openTopic } from "../../src/lib/openTopic";
 import { COLORS, subjectStyle } from "../../src/lib/theme";
 
 // Koleksi Belajar: objek yang disimpan, bisa diulang tanpa scan ulang
@@ -23,7 +24,11 @@ export default function Koleksi() {
         </Card>
       ) : (
         items.map((o) => {
-          const topics = (findObject(o.id)?.topics || []).map(findModule).filter(Boolean);
+          // Objek katalog -> modul katalog; objek hasil foto AI -> topik yang disimpan
+          const catalog = (findObject(o.id)?.topics || []).map(findModule).filter(Boolean);
+          const topics = catalog.length
+            ? catalog.map((m) => ({ id: m.id, title: m.title, subject: m.subject }))
+            : (o.topics || []).map((t) => ({ ...t, title: t.topic }));
           return (
             <Card key={o.id} style={{ marginBottom: 12 }}>
               <View style={styles.head}>
@@ -42,7 +47,7 @@ export default function Koleksi() {
                 {topics.map((m) => {
                   const s = subjectStyle(m.subject);
                   return (
-                    <Pressable key={m.id} onPress={() => router.push(`/materi/${m.id}`)} style={[styles.topic, { backgroundColor: s.soft }]}>
+                    <Pressable key={m.id} onPress={() => openTopic(m, o.name)} style={[styles.topic, { backgroundColor: s.soft }]}>
                       <Ionicons name={s.icon} size={13} color={s.color} />
                       <T w="semibold" size={12} color={s.color}>{m.title}</T>
                     </Pressable>

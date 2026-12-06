@@ -86,10 +86,24 @@ export async function scanObject(objectName) {
   }
 }
 
+// ---------- Pengenalan Objek dari FOTO kamera ----------
+// base64 = foto JPEG yang sudah diperkecil (lihat app/(tabs)/scan.js).
+// Tidak ada fallback offline untuk foto: kalau gagal, layar scan meminta
+// pengguna memilih / mengetik nama benda secara manual.
+export async function scanImage(base64, mimeType = "image/jpeg") {
+  const data = await request("/scan/image", { method: "POST", body: { image: base64, mimeType }, timeout: 35000 });
+  return { ...normalizeScan(data, data?.object || "foto"), confidence: data?.confidence ?? null, source: "server" };
+}
+
 // ---------- Kurikulum & Konten: materi satu topik ----------
-export async function getContent(topic) {
+// meta (opsional) dipakai untuk topik hasil AI: { title, subject, level, object, reason }
+export async function getContent(topic, meta = {}) {
+  const query = Object.entries(meta)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join("&");
   try {
-    const data = await request(`/content/${encodeURIComponent(topic)}`);
+    const data = await request(`/content/${encodeURIComponent(topic)}${query ? `?${query}` : ""}`, { timeout: 30000 });
     // Server boleh belum punya kuis -> lengkapi dari katalog bila ada
     const local = findModule(data?.id || data?.topic || topic);
     const serverQuizUsable = data?.quiz?.length && data.quiz.every((q) => q.answer !== undefined);
@@ -103,8 +117,26 @@ export async function getContent(topic) {
   } catch (e) {
     if (!(e instanceof ApiError) || !e.isFallbackWorthy) throw e;
     const local = findModule(topic);
-    if (!local) throw new ApiError("Konten belum tersedia untuk topik ini", 404);
-    return { ...local, topic: local.title, source: "offline", notice: e.message };
+    if (local) return { ...local, topic: local.title, source: "offline", notice: e.message };
+    // Topik AI saat server mati: tampilkan ringkasan dasar tanpa kuis
+    if (meta.title) {
+      return {
+        id: topic,
+        title: meta.title,
+        topic: meta.title,
+        subject: meta.subject,
+        level: meta.level || "SD",
+        minutes: Number(meta.minutes) || 5,
+        summary: meta.reason || `Materi tentang ${meta.title} belum bisa dimuat lengkap karena server tidak terjangkau.`,
+        keyPoints: [],
+        activity: meta.object ? `Amati ${meta.object} di sekitarmu dan catat hal yang berhubungan dengan ${meta.title.toLowerCase()}.` : "",
+        quiz: [],
+        resources: [{ title: `Wikipedia: ${meta.title}`, url: `https://id.wikipedia.org/w/index.php?search=${encodeURIComponent(meta.title)}` }],
+        source: "offline",
+        notice: e.message,
+      };
+    }
+    throw new ApiError("Konten belum tersedia untuk topik ini", 404);
   }
 }
 
@@ -112,7 +144,15 @@ export async function getContent(topic) {
 function normalizeScan(data, query) {
   const topics = (data?.candidate_topics || []).map((t) => {
     const m = findModule(t.id || t.topic);
-    return { id: t.id || m?.id || t.topic, topic: t.topic, subject: t.subject, level: t.level || m?.level, minutes: t.minutes || m?.minutes };
+    return {
+      id: t.id || m?.id || t.topic,
+      topic: t.topic,
+      subject: t.subject,
+      level: t.level || m?.level,
+      minutes: t.minutes || m?.minutes,
+      reason: t.reason,
+      ai: !!t.ai,
+    };
   });
   const detected = data?.detected || { id: String(data?.object || query).toLowerCase(), name: data?.object || query, emoji: "🔎" };
   return { object: data?.object || query, detected, candidate_topics: topics };

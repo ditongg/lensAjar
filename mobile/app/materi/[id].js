@@ -25,7 +25,9 @@ const TIPS = {
 };
 
 export default function Materi() {
-  const { id } = useLocalSearchParams();
+  // title/subject/level/object/reason/minutes dikirim dari layar Scan untuk
+  // topik hasil AI, supaya server tahu materi apa yang harus dibuat.
+  const { id, title, subject, level, object, reason, minutes } = useLocalSearchParams();
   const { user, learning, recordCompletion } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -35,10 +37,11 @@ export default function Materi() {
   const load = useCallback(() => {
     setError("");
     setData(null);
-    getContent(String(id))
+    const meta = String(id).startsWith("ai-") ? { title, subject, level, object, reason, minutes } : {};
+    getContent(String(id), meta)
       .then(setData)
       .catch((e) => setError(e.message || "Gagal memuat materi"));
-  }, [id]);
+  }, [id, title, subject, level, object, reason, minutes]);
 
   useEffect(load, [load]);
 
@@ -49,7 +52,10 @@ export default function Materi() {
   );
 
   if (error) return <Screen>{back}<StateView type="error" title="Materi tidak bisa dimuat" message={error} onRetry={load} /></Screen>;
-  if (!data) return <Screen>{back}<StateView title="Memuat materi..." /></Screen>;
+  if (!data) {
+    const isAi = String(id).startsWith("ai-");
+    return <Screen>{back}<StateView title={isAi ? "Menyiapkan materi untukmu..." : "Memuat materi..."} /></Screen>;
+  }
 
   const s = subjectStyle(data.subject);
   const style = user?.learningStyle || "visual";
@@ -99,7 +105,10 @@ export default function Materi() {
       <SourceBadge source={data.source} />
       <LinearGradient colors={[s.color, `${s.color}AA`]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
         <View style={{ flex: 1, gap: 6 }}>
-          <View style={styles.heroTag}><T w="bold" size={12} color="#fff">{data.subject} · {data.level}</T></View>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            <View style={styles.heroTag}><T w="bold" size={12} color="#fff">{data.subject} · {data.level}</T></View>
+            {data.ai && <View style={styles.heroTag}><T w="bold" size={12} color="#fff">✨ Dibuat AI</T></View>}
+          </View>
           <T w="black" size={24} color="#fff">{data.title || data.topic}</T>
           <T w="semibold" size={12} color="rgba(255,255,255,0.9)">
             ⏱ {data.minutes || 5} menit{best >= 0 ? `  ·  ⭐ terbaik ${best}/${quiz.length}` : ""}
@@ -128,6 +137,20 @@ export default function Materi() {
             );
           })}
         </Card>
+      )}
+
+      {data.ai && (
+        <T size={11} color={COLORS.muted} style={{ marginBottom: 12, textAlign: "center" }}>
+          Materi ini dibuat AI dari foto. Cek ulang dengan buku atau guru bila ragu.
+        </T>
+      )}
+
+      {quiz.length === 0 && (
+        <Button
+          title={best >= 0 ? "Sudah dipelajari ✓" : "Tandai sudah dipelajari"}
+          disabled={best >= 0}
+          onPress={() => recordCompletion({ moduleId: data.id, subject: data.subject, score: 1, total: 1 })}
+        />
       )}
 
       {quiz.length > 0 && (
