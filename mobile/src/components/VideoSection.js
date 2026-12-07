@@ -1,0 +1,97 @@
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image } from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import { Ionicons } from "@expo/vector-icons";
+
+function formatDuration(sec) {
+  if (!sec) return null;
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+async function openUrl(url) {
+  try {
+    await WebBrowser.openBrowserAsync(url);
+  } catch {
+    Linking.openURL(url).catch(() => {});
+  }
+}
+
+// Komponen tampilan saja: tidak memanggil API apa pun.
+// Server LensAjar yang mengambil video dari NobarIlmu dan mengirimnya lewat respons scan.
+//
+//   <VideoSection videos={hasilScan.videos} searchQuery={namaBenda} />
+//
+// - videos      : [{ id, title, url, thumbnail, durationSec, classTitle? }] (boleh kosong/undefined)
+// - searchQuery : dipakai untuk link pencarian YouTube kalau videos kosong
+export default function VideoSection({ videos, searchQuery }) {
+  const list = Array.isArray(videos) ? videos : [];
+
+  if (list.length === 0) {
+    if (!searchQuery) return null;
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      `${searchQuery} pembelajaran`
+    )}`;
+    return (
+      <Pressable
+        onPress={() => openUrl(url)}
+        style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+        accessibilityRole="link"
+        accessibilityLabel={`Cari video tentang ${searchQuery} di YouTube`}
+      >
+        <View style={styles.playBig}>
+          <Ionicons name="logo-youtube" size={20} color="#fff" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.videoTitle}>Cari video tentang {searchQuery}</Text>
+          <Text style={styles.meta}>Video · YouTube</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color="#8A86A8" />
+      </Pressable>
+    );
+  }
+
+  return (
+    <View>
+      <Text style={styles.credit}>Video kurasi NobarIlmu</Text>
+      {list.map((v) => (
+        <Pressable
+          key={v.id}
+          onPress={() => openUrl(v.url)}
+          style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+          accessibilityRole="link"
+          accessibilityLabel={`Tonton ${v.title}`}
+        >
+          <View style={styles.thumbWrap}>
+            {v.thumbnail ? <Image source={{ uri: v.thumbnail }} style={styles.thumb} /> : null}
+            <View style={styles.play}>
+              <Ionicons name="play" size={14} color="#fff" />
+            </View>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.videoTitle} numberOfLines={2}>
+              {v.title}
+            </Text>
+            <Text style={styles.meta}>
+              {v.classTitle ? `${v.classTitle} · ` : ""}
+              YouTube{formatDuration(v.durationSec) ? ` · ${formatDuration(v.durationSec)}` : ""}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#8A86A8" />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  credit: { fontSize: 12, color: "#8A86A8", marginBottom: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "#fff", borderRadius: 16, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: "#E7E3FA" },
+  thumbWrap: { width: 96, height: 56, borderRadius: 10, overflow: "hidden", backgroundColor: "#E7E3FA" },
+  thumb: { width: "100%", height: "100%" },
+  play: { position: "absolute", right: 6, bottom: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(30,27,58,0.8)", alignItems: "center", justifyContent: "center" },
+  playBig: { width: 44, height: 44, borderRadius: 14, backgroundColor: "#D9304F", alignItems: "center", justifyContent: "center" },
+  videoTitle: { fontSize: 14, fontWeight: "700", color: "#1E1B3A" },
+  meta: { fontSize: 12, color: "#8A86A8", marginTop: 2 },
+});

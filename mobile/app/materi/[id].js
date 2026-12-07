@@ -33,10 +33,13 @@ export default function Materi() {
   const [error, setError] = useState("");
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
+  // Kuis baru muncul setelah pengguna menekan tombol "Lanjut ke kuis".
+  const [showQuiz, setShowQuiz] = useState(false);
 
   const load = useCallback(() => {
     setError("");
     setData(null);
+    setShowQuiz(false);
     const meta = String(id).startsWith("ai-") ? { title, subject, level, object, reason, minutes } : {};
     getContent(String(id), meta)
       .then(setData)
@@ -153,7 +156,12 @@ export default function Materi() {
         />
       )}
 
-      {quiz.length > 0 && (
+      {/* Tombol pembuka kuis: kuis baru tampil setelah ditekan */}
+      {quiz.length > 0 && !showQuiz && (
+        <Button title={`Lanjut ke kuis (${quiz.length} soal)`} onPress={() => setShowQuiz(true)} />
+      )}
+
+      {quiz.length > 0 && showQuiz && (
         <Card style={styles.block}>
           <Header icon="help-circle" color={s.color} title="Kuis singkat" />
           {quiz.map((q, qi) => (
