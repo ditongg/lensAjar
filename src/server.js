@@ -302,6 +302,67 @@ function requireApiKey(req, res, next) {
   next();
 }
 
+// Dokumentasi API (HTML) — tanpa auth, supaya bisa dibuka langsung dari
+// daftar integrasi. /api dialihkan ke sini.
+const DOCS_HTML = `<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LensAjar Core API</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;line-height:1.55;color:#24223a}
+h1{margin-bottom:4px}code,pre{background:#f1eefc;border-radius:6px}code{padding:1px 5px}pre{padding:12px;overflow:auto}
+.m{display:inline-block;min-width:48px;text-align:center;border-radius:6px;padding:1px 8px;color:#fff;font-weight:700;font-size:13px}
+.get{background:#2ebd85}.post{background:#7b6cf6}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 10px;text-align:left}
+</style></head><body>
+<h1>LensAjar Core API</h1>
+<p>Mengenali benda (dari foto atau nama) lalu mengembalikan topik belajar lintas mata pelajaran.<br>
+Base URL: <code>https://imut.stei.site/api</code></p>
+<h2>Autentikasi</h2>
+<p>Semua rute kecuali <code>/api/health</code> dan <code>/api/docs</code> memakai header <code>x-api-key: lensajar-demo-key</code>.</p>
+
+<h2><span class="m get">GET</span> /api/health</h2>
+<p>Cek server hidup. Tanpa autentikasi.</p>
+<pre>{"status":"ok","service":"lensajar-core","vision":true,"time":"..."}</pre>
+
+<h2><span class="m post">POST</span> /api/scan/image</h2>
+<p>Scan dari <b>foto</b>. Server mengenali satu benda utama lalu memberi topik belajar.</p>
+<pre>curl -X POST https://imut.stei.site/api/scan/image \\
+  -H "x-api-key: lensajar-demo-key" -H "Content-Type: application/json" \\
+  -d '{"image":"&lt;JPEG base64&gt;","mimeType":"image/jpeg"}'</pre>
+<p>Foto sebaiknya lebar ~768 px (maks ~3 MB), base64 tanpa awalan <code>data:</code>. Proses bisa beberapa detik.</p>
+
+<h2><span class="m post">POST</span> /api/scan</h2>
+<p>Scan dari <b>nama benda</b> (tanpa foto).</p>
+<pre>curl -X POST https://imut.stei.site/api/scan \\
+  -H "x-api-key: lensajar-demo-key" -H "Content-Type: application/json" \\
+  -d '{"object":"apel"}'</pre>
+
+<h3>Respons scan</h3>
+<pre>{
+  "object": "Daun",
+  "detected": { "id": "daun", "name": "Daun", "emoji": "🍃" },
+  "confidence": 0.9,
+  "candidate_topics": [
+    { "id": "fotosintesis", "topic": "Fotosintesis", "subject": "Biologi",
+      "level": "SD", "minutes": 6, "reason": "Materi inti LensAjar tentang fotosintesis" }
+  ]
+}</pre>
+
+<h2><span class="m get">GET</span> /api/content/:topic</h2>
+<p>Materi satu topik (ringkasan, poin penting, kuis). Contoh: <code>/api/content/fotosintesis</code>.</p>
+
+<h2>Kode error</h2>
+<table><tr><th>Kode</th><th>Arti</th></tr>
+<tr><td>400</td><td>Body tidak lengkap (mis. <code>object</code>/<code>image</code> kosong)</td></tr>
+<tr><td>401</td><td>Header <code>x-api-key</code> salah / tidak ada</td></tr>
+<tr><td>404</td><td>Objek / topik tidak ditemukan</td></tr>
+<tr><td>413</td><td>Foto terlalu besar</td></tr>
+<tr><td>422</td><td>Benda di foto tidak jelas</td></tr>
+<tr><td>503</td><td>Pengenalan foto (Gemini) belum aktif di server</td></tr></table>
+</body></html>`;
+
+app.get("/api/docs", (req, res) => res.type("html").send(DOCS_HTML));
+app.get("/api", (req, res) => res.redirect(302, "/api/docs"));
+
 // Health check — used by Cloudflare Tunnel / uptime checks, no auth needed
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", service: "lensajar-core", vision: !!GEMINI_API_KEY, time: new Date().toISOString() });
