@@ -103,7 +103,7 @@ export async function getContent(topic, meta = {}) {
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join("&");
   try {
-    const data = await request(`/content/${encodeURIComponent(topic)}${query ? `?${query}` : ""}`, { timeout: 30000 });
+    const data = await request(`/content/${encodeURIComponent(topic)}${query ? `?${query}` : ""}`, { timeout: 60000 });
     // Server boleh belum punya kuis -> lengkapi dari katalog bila ada
     const local = findModule(data?.id || data?.topic || topic);
     const serverQuizUsable = data?.quiz?.length && data.quiz.every((q) => q.answer !== undefined);

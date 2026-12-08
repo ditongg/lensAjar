@@ -207,6 +207,39 @@ const remember = (map, key, value, max = 500) => {
   map.set(key, value);
 };
 
+// Materi lengkap (bacaan panjang per bagian) dibuat AI, ditampilkan SEBELUM ringkasan.
+const LESSON_RULES = `"lesson" berisi 5 sampai 6 bagian materi yang BENAR-BENAR rinci, urut dari dasar ke lanjut, seperti buku pelajaran:
+pengertian, bagian atau unsur penting, cara kerja atau prosesnya langkah demi langkah, contoh nyata di sekitar siswa, rumus atau aturan (kalau ada), dan kesalahpahaman yang sering terjadi.
+Tiap bagian: {"heading":"judul bagian","body":"3 sampai 5 kalimat penjelasan, sekitar 60 sampai 120 kata, teks biasa tanpa markdown"}.`;
+
+const cleanLesson = (raw) =>
+  (Array.isArray(raw) ? raw : [])
+    .map((x) => ({ heading: String(x?.heading || "").trim().slice(0, 80), body: String(x?.body || "").trim().slice(0, 900) }))
+    .filter((x) => x.heading && x.body)
+    .slice(0, 7);
+
+const LESSON_CACHE = new Map(); // id modul katalog -> lesson[]
+async function lessonFor(mod) {
+  if (LESSON_CACHE.has(mod.id)) return LESSON_CACHE.get(mod.id);
+  if (!GEMINI_API_KEY) return [];
+  try {
+    const ai = await askGemini(
+      [{ text: `Tulis materi belajar lengkap untuk siswa ${mod.level} di Indonesia.
+Topik: "${mod.title}" (mapel ${mod.subject}).
+Bahasa sederhana, fakta harus benar, pakai standar resmi yang umum. Ringkasan singkat yang sudah ada (jangan diulang mentah): ${mod.summary}
+Balas HANYA JSON: {"lesson":[...]}
+${LESSON_RULES}` }],
+      { timeoutMs: 40000 }
+    );
+    const lesson = cleanLesson(ai.lesson);
+    if (lesson.length >= 3) remember(LESSON_CACHE, mod.id, lesson);
+    return lesson;
+  } catch (e) {
+    console.warn("[lesson]", mod.id, e.message);
+    return [];
+  }
+}
+
 async function askGemini(parts, { timeoutMs = 25000 } = {}) {
   if (!GEMINI_API_KEY) {
     const err = new Error("Pengenalan foto belum aktif: GEMINI_API_KEY belum diisi di server");
@@ -516,7 +549,10 @@ app.get("/api/faq", requireApiKey, async (req, res) => {
 app.get("/api/content/:topic", requireApiKey, async (req, res) => {
   const topic = decodeURIComponent(req.params.topic);
   const content = findModule(topic);
-  if (content) return res.json({ ...content, topic: content.title });
+  if (content) {
+    const lesson = await lessonFor(content);
+    return res.json({ ...content, topic: content.title, lesson });
+  }
 
   if (AI_CONTENT.has(topic)) return res.json(AI_CONTENT.get(topic));
 
@@ -532,14 +568,15 @@ app.get("/api/content/:topic", requireApiKey, async (req, res) => {
     const subject = SUBJECTS.includes(meta.subject) ? meta.subject : "IPS";
     const level = meta.level === "SMP" ? "SMP" : "SD";
     const ai = await askGemini([
-      { text: `Buat materi singkat untuk siswa ${level} di Indonesia.
+      { text: `Buat materi belajar untuk siswa ${level} di Indonesia.
 Topik: "${title}" (mapel ${subject}), dikaitkan dengan benda "${meta.object || "di sekitar"}".
 Gunakan bahasa sederhana. Fakta harus benar; kalau ada angka standar (ukuran, aturan), pakai standar resmi yang umum dipakai.
 Balas HANYA JSON:
-{"summary":"2-3 kalimat","keyPoints":["3-4 poin pendek"],"activity":"1 kegiatan praktik aman di rumah/sekolah",
+{"lesson":[{"heading":"...","body":"..."}],"summary":"2-3 kalimat","keyPoints":["3-4 poin pendek"],"activity":"1 kegiatan praktik aman di rumah/sekolah",
  "quiz":[{"q":"pertanyaan","options":["A","B","C","D"],"answer":0}]}
+${LESSON_RULES}
 Buat tepat 3 soal kuis, "answer" adalah indeks jawaban benar (0-3).` },
-    ]);
+    ], { timeoutMs: 45000 });
     const quiz = (Array.isArray(ai.quiz) ? ai.quiz : [])
       .filter((q) => q?.q && Array.isArray(q.options) && q.options.length >= 2 && Number.isInteger(q.answer) && q.answer < q.options.length)
       .slice(0, 3);
@@ -550,6 +587,7 @@ Buat tepat 3 soal kuis, "answer" adalah indeks jawaban benar (0-3).` },
       subject,
       level,
       minutes: Number(meta.minutes) || 5,
+      lesson: cleanLesson(ai.lesson),
       summary: String(ai.summary || ""),
       keyPoints: (Array.isArray(ai.keyPoints) ? ai.keyPoints : []).map(String).slice(0, 5),
       activity: String(ai.activity || ""),

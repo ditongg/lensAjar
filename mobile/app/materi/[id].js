@@ -91,6 +91,7 @@ export default function Materi() {
     setResult(null);
   };
 
+  const lesson = Array.isArray(data.lesson) ? data.lesson : [];
   const blocks = {
     ringkasan: (
       <Card key="r" style={styles.block}>
@@ -139,6 +140,18 @@ export default function Materi() {
         <Ionicons name="sparkles" size={16} color={COLORS.primary} />
         <T size={13} style={{ flex: 1 }}><T w="bold" size={13}>Tips gaya {style}: </T>{TIPS[style]}</T>
       </View>
+
+      {lesson.length > 0 && (
+        <Card style={styles.block}>
+          <Header icon="book" color={s.color} title="Materi lengkap" />
+          {lesson.map((sec, i) => (
+            <View key={i} style={{ gap: 4, marginTop: i === 0 ? 0 : 14 }}>
+              <T w="bold" size={15} color={s.color}>{i + 1}. {sec.heading}</T>
+              <T style={{ lineHeight: 23 }}>{sec.body}</T>
+            </View>
+          ))}
+        </Card>
+      )}
 
       {(ORDER[style] || ORDER.visual).map((k) => blocks[k])}
 
