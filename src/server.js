@@ -240,6 +240,35 @@ ${LESSON_RULES}` }],
   }
 }
 
+// Panggil Gemini. Kalau Gemini sedang ramai (429/500/503) coba ulang otomatis
+// beberapa kali, lalu (opsional) pindah ke model cadangan GEMINI_FALLBACK_MODEL.
+// timeoutMs = batas TOTAL semua percobaan.
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "";
+const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const RETRYABLE = new Set([429, 500, 503]);
+
+async function geminiOnce(url, parts, signal) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
+    }),
+    signal,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `Gemini error (${res.status})`);
+    err.status = 502;
+    err.upstream = res.status;
+    throw err;
+  }
+  const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+  return parseJson(text);
+}
+
 async function askGemini(parts, { timeoutMs = 25000 } = {}) {
   if (!GEMINI_API_KEY) {
     const err = new Error("Pengenalan foto belum aktif: GEMINI_API_KEY belum diisi di server");
@@ -248,24 +277,26 @@ async function askGemini(parts, { timeoutMs = 25000 } = {}) {
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const models = [GEMINI_MODEL, ...(GEMINI_FALLBACK_MODEL && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL ? [GEMINI_FALLBACK_MODEL] : [])];
+  const plan = [];
+  models.forEach((m, mi) => {
+    const tries = mi === 0 ? 3 : 2;
+    for (let i = 0; i < tries; i++) plan.push(m);
+  });
+  let lastErr;
   try {
-    const res = await fetch(GEMINI_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
-      }),
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const err = new Error(data?.error?.message || `Gemini error (${res.status})`);
-      err.status = 502;
-      throw err;
+    for (let i = 0; i < plan.length; i++) {
+      try {
+        return await geminiOnce(geminiUrl(plan[i]), parts, controller.signal);
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        lastErr = e;
+        if (!RETRYABLE.has(e.upstream)) throw e;
+        console.warn(`[gemini] ${plan[i]} sibuk (${e.upstream}), percobaan ${i + 1}/${plan.length}`);
+        if (i < plan.length - 1) await sleep(1500 * (i + 1));
+      }
     }
-    const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
-    return parseJson(text);
+    throw lastErr;
   } catch (e) {
     if (e.name === "AbortError") {
       const err = new Error("AI terlalu lama merespons, coba lagi");
