@@ -42,6 +42,7 @@ function RootStack() {
       <Stack.Protected guard={!!user}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="materi/[id]" options={{ animation: "slide_from_right" }} />
+        <Stack.Screen name="chat" options={{ animation: "slide_from_bottom" }} />
       </Stack.Protected>
     </Stack>
   );
