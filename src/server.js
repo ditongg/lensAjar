@@ -1,25 +1,11 @@
 const express = require("express");
+const nobar = require("./nobar");
+const pahamin = require("./pahamin");
 const app = express();
 app.use(express.json({ limit: "6mb" }));
 
 const PORT = process.env.PORT || 80;
 const API_KEY = process.env.API_KEY || "lensajar-demo-key";
-
-// API key per kelompok. Isi di .env (bukan di kode / GitHub):
-//   API_KEYS=sakitkepala:<key1>,nobarilmu:<key2>
-// Tiap kelompok punya key sendiri, jadi bisa dicabut satu per satu tanpa
-// mengganggu yang lain. API_KEY lama tetap berlaku sebagai klien "default"
-// (dipakai app mobile LensAjar). Key disimpan sebagai hash di memori.
-const crypto = require("crypto");
-const hashKey = (k) => crypto.createHash("sha256").update(String(k)).digest("hex");
-const CLIENTS = new Map(); // hash(key) -> nama klien
-CLIENTS.set(hashKey(API_KEY), "default");
-for (const pair of (process.env.API_KEYS || "").split(",")) {
-  const i = pair.indexOf(":");
-  const name = pair.slice(0, i).trim();
-  const key = pair.slice(i + 1).trim();
-  if (i > 0 && name && key) CLIENTS.set(hashKey(key), name);
-}
 
 // --- "Domain data" untuk Tugas 2/3 (LensAjar core service) ---
 // Disinkronkan dengan katalog cadangan offline yang dipakai mobile app
@@ -48,17 +34,29 @@ const M = (id, title, subject, level, minutes, summary, keyPoints, activity, qui
 
 const MODULES = [
   M("fotosintesis", "Fotosintesis", "Biologi", "SD", 6,
-    "Daun menangkap cahaya matahari dengan klorofil, lalu mengubah air dan karbon dioksida menjadi glukosa dan oksigen.",
-    ["Klorofil = zat hijau daun penangkap cahaya.", "Bahan: air + CO2 + cahaya.", "Hasil: glukosa dan oksigen."],
-    "Tutup sebagian daun dengan aluminium foil selama 3 hari, lalu bandingkan warnanya.",
-    [{ q: "Zat hijau daun disebut…", options: ["Klorofil", "Glukosa", "Stomata", "Oksigen"], answer: 0 },
-     { q: "Gas yang dilepas saat fotosintesis?", options: ["CO2", "Nitrogen", "Oksigen", "Hidrogen"], answer: 2 }]),
+    "Daun adalah 'dapur' tumbuhan. Zat hijau daun (klorofil) menangkap energi cahaya matahari, lalu memakainya untuk mengubah air (diserap akar) dan karbon dioksida (masuk lewat lubang kecil di daun bernama stomata) menjadi makanan berupa glukosa, dengan oksigen sebagai hasil sampingan yang kita hirup.",
+    [
+      "Klorofil = zat hijau daun yang menangkap energi cahaya matahari.",
+      "Bahan baku: air (dari akar) + karbon dioksida (dari udara, masuk lewat stomata).",
+      "Hasil fotosintesis: glukosa (makanan/energi tumbuhan) dan oksigen (dilepas ke udara).",
+      "Fotosintesis berlangsung paling aktif saat ada cahaya matahari, biasanya siang hari.",
+    ],
+    "Tutup sebagian kecil daun tanaman dengan aluminium foil selama 2-3 hari (tetap kena matahari di bagian lain). Setelah dibuka, bandingkan warna bagian yang tertutup dan terbuka — bagian yang tertutup biasanya lebih pucat karena tidak berfotosintesis.",
+    [{ q: "Zat hijau daun yang menangkap cahaya disebut…", options: ["Klorofil", "Glukosa", "Stomata", "Oksigen"], answer: 0 },
+     { q: "Gas yang dilepas tumbuhan saat fotosintesis?", options: ["CO2", "Nitrogen", "Oksigen", "Hidrogen"], answer: 2 },
+     { q: "Lubang kecil di daun tempat CO2 masuk disebut…", options: ["Akar", "Stomata", "Xilem", "Floem"], answer: 1 }]),
   M("pola-simetri", "Pola & Simetri", "Matematika", "SD", 5,
-    "Jika daun dilipat tepat di tulang tengahnya, kedua sisinya hampir sama. Garis lipatan itu disebut sumbu simetri.",
-    ["Sumbu simetri membagi bangun jadi dua bagian sama.", "Pola = susunan yang berulang teratur."],
-    "Lipat beberapa daun di tulang tengahnya. Mana yang paling simetris?",
-    [{ q: "Garis yang membagi bangun jadi dua bagian sama…", options: ["Diagonal", "Sumbu simetri", "Jari-jari", "Sisi"], answer: 1 },
-     { q: "Jumlah sumbu simetri persegi?", options: ["1", "2", "4", "0"], answer: 2 }]),
+    "Jika daun dilipat tepat di tulang tengahnya, kedua sisinya hampir sama persis — ini disebut simetri lipat, dan garis lipatannya disebut sumbu simetri. Banyak bentuk di sekitar kita (kupu-kupu, wajah, bangun datar) juga punya sumbu simetri.",
+    [
+      "Sumbu simetri = garis yang membagi bangun jadi dua bagian yang sama persis (cerminan).",
+      "Pola = susunan bentuk/warna yang berulang secara teratur.",
+      "Daun yang paling simetris akan menyatu sempurna saat dilipat di tulang tengahnya.",
+      "Bangun datar bisa punya lebih dari satu sumbu simetri, misalnya lingkaran punya tak terhingga.",
+    ],
+    "Kumpulkan 3-5 daun berbeda bentuk, lipat masing-masing tepat di tulang tengahnya, lalu urutkan dari yang paling simetris (menyatu sempurna) sampai yang paling tidak simetris.",
+    [{ q: "Garis yang membagi bangun jadi dua bagian sama persis…", options: ["Diagonal", "Sumbu simetri", "Jari-jari", "Sisi"], answer: 1 },
+     { q: "Jumlah sumbu simetri persegi?", options: ["1", "2", "4", "0"], answer: 2 },
+     { q: "Bangun datar dengan sumbu simetri tak terhingga…", options: ["Segitiga sama sisi", "Persegi panjang", "Lingkaran", "Trapesium"], answer: 2 }]),
   M("gerak-rotasi", "Gerak & Rotasi", "Fisika", "SMP", 7,
     "Roda sepeda berputar pada porosnya (gerak rotasi). Satu putaran penuh membuat sepeda maju sejauh keliling roda.",
     ["Rotasi: benda berputar pada porosnya.", "1 putaran = maju sejauh keliling roda.", "rpm = rotasi per menit."],
@@ -108,17 +106,29 @@ const MODULES = [
     [{ q: "Massa 2 kg, beratnya (g=10)…", options: ["2 N", "12 N", "20 N", "200 N"], answer: 2 },
      { q: "Ilmuwan kisah apel jatuh…", options: ["Einstein", "Newton", "Galileo", "Archimedes"], answer: 1 }]),
   M("ide-pokok", "Ide Pokok Bacaan", "Bahasa Indonesia", "SD", 5,
-    "Setiap paragraf punya satu ide pokok, biasanya di kalimat pertama (deduktif) atau terakhir (induktif).",
-    ["Ide pokok = gagasan utama.", "Kalimat penjelas mendukung ide pokok."],
-    "Baca satu paragraf buku, tulis ide pokoknya dalam satu kalimat.",
-    [{ q: "Ide pokok di awal disebut…", options: ["Induktif", "Deduktif", "Campuran", "Naratif"], answer: 1 },
-     { q: "Kalimat pendukung ide pokok…", options: ["Utama", "Penjelas", "Tanya", "Perintah"], answer: 1 }]),
+    "Setiap paragraf dalam buku punya satu gagasan utama yang disebut ide pokok. Letaknya bisa di kalimat pertama (deduktif), kalimat terakhir (induktif), atau di awal DAN akhir sekaligus (campuran). Kalimat-kalimat lain di paragraf itu (kalimat penjelas) hanya mendukung atau merinci ide pokoknya.",
+    [
+      "Ide pokok = gagasan utama yang dibahas sepanjang satu paragraf.",
+      "Paragraf deduktif: ide pokok di kalimat pertama.",
+      "Paragraf induktif: ide pokok di kalimat terakhir, biasanya diawali kata 'jadi' atau 'oleh karena itu'.",
+      "Cara cepat menemukan ide pokok: cari kata atau topik yang terus diulang di paragraf itu.",
+    ],
+    "Buka satu halaman buku pelajaranmu, pilih satu paragraf, garis bawahi kalimat yang berisi ide pokoknya, lalu tulis ulang ide pokok itu dengan kata-katamu sendiri dalam satu kalimat pendek.",
+    [{ q: "Ide pokok yang ada di kalimat pertama disebut paragraf…", options: ["Induktif", "Deduktif", "Naratif", "Deskriptif"], answer: 1 },
+     { q: "Kalimat yang mendukung/merinci ide pokok disebut kalimat…", options: ["Utama", "Penjelas", "Tanya", "Perintah"], answer: 1 },
+     { q: "Paragraf yang ide pokoknya ada di awal DAN akhir disebut…", options: ["Deduktif", "Induktif", "Campuran", "Naratif"], answer: 2 }]),
   M("bangun-ruang", "Bangun Ruang", "Matematika", "SD", 6,
-    "Buku berbentuk balok (V = p x l x t), bola sepak berbentuk bola (V = 4/3 x pi x r^3).",
-    ["Balok: V = p x l x t", "Kubus: V = s^3"],
-    "Ukur buku pelajaranmu dan hitung volumenya.",
+    "Buku yang kamu pegang berbentuk balok: punya panjang (p), lebar (l), dan tinggi (t). Volume balok dihitung dengan V = p x l x t, sedangkan luas permukaannya (seluruh sisi yang dibungkus sampul) dihitung dengan L = 2 x (p x l + p x t + l x t). Bola sepak, sebagai perbandingan, berbentuk bola dengan V = 4/3 x pi x r^3.",
+    [
+      "Balok punya 6 sisi, 12 rusuk, dan 8 titik sudut — buku pelajaranmu contohnya.",
+      "Volume balok: V = p x l x t (satuannya pangkat tiga, misalnya cm3).",
+      "Luas permukaan balok: L = 2 x (p x l + p x t + l x t) — gunanya untuk tahu luas sampul yang dibutuhkan.",
+      "Kubus adalah balok istimewa yang semua sisinya sama panjang: V = s^3.",
+    ],
+    "Ukur panjang, lebar, dan tinggi buku pelajaranmu pakai penggaris, lalu hitung volumenya (V = p x l x t) dan luas permukaannya (L = 2 x (p x l + p x t + l x t)).",
     [{ q: "Buku 20x15x2 cm, volumenya…", options: ["37 cm3", "300 cm3", "600 cm3", "6.000 cm3"], answer: 2 },
-     { q: "Bola sepak termasuk…", options: ["Tabung", "Kerucut", "Bola", "Prisma"], answer: 2 }]),
+     { q: "Jumlah sisi pada bangun balok ada…", options: ["4", "6", "8", "12"], answer: 1 },
+     { q: "Bola sepak termasuk bangun ruang…", options: ["Tabung", "Kerucut", "Bola", "Prisma"], answer: 2 }]),
   M("wujud-zat", "Wujud Zat", "Kimia", "SD", 5,
     "Air bisa membeku jadi es (padat) atau menguap jadi uap (gas). Embun di luar gelas dingin adalah pengembunan.",
     ["Padat, cair, gas.", "Gas -> cair = mengembun."],
@@ -312,12 +322,9 @@ Balas HANYA JSON: {"name":"nama benda bahasa Indonesia","emoji":"satu emoji","to
 // --- simple API key check (per Tugas 2/3 registry: auth method = API key) ---
 function requireApiKey(req, res, next) {
   const key = req.header("x-api-key");
-  const client = key ? CLIENTS.get(hashKey(key)) : null;
-  if (!client) {
+  if (!key || key !== API_KEY) {
     return res.status(401).json({ error: "Unauthorized: missing or invalid x-api-key header" });
   }
-  req.client = client; // nama kelompok pemilik key (untuk log)
-  console.log(`[api] ${client} ${req.method} ${req.path}`);
   next();
 }
 
@@ -387,6 +394,18 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", service: "lensajar-core", vision: !!GEMINI_API_KEY, time: new Date().toISOString() });
 });
 
+// Ambil video kurasi NobarIlmu untuk sebuah benda, tanpa pernah membuat
+// /api/scan atau /api/scan/image gagal kalau NobarIlmu sedang bermasalah.
+async function getVideosSafe(objectName) {
+  if (!nobar.isEnabled()) return [];
+  try {
+    return await nobar.getVideosForObject(objectName);
+  } catch (e) {
+    console.warn("[nobar] getVideosForObject gagal:", e.message);
+    return [];
+  }
+}
+
 // POST /api/scan
 // Body: { "object": "daun" }  (atau alias seperti "leaf")
 // Konteks: Pengenalan & Interaksi Objek (Object Recognition).
@@ -405,6 +424,7 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
       object: objectName,
       detected: { id: obj.id, name: obj.name, emoji: obj.emoji },
       candidate_topics: mergeTopics(obj, []),
+      videos: await getVideosSafe(obj.name),
     });
   }
 
@@ -424,6 +444,7 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
       object: objectName,
       detected: { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       candidate_topics,
+      videos: await getVideosSafe(name),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -468,11 +489,23 @@ Balas HANYA JSON:
         : { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       confidence: Number(ai.confidence) || null,
       candidate_topics,
+      videos: await getVideosSafe(catalogObj ? catalogObj.name : name),
     });
   } catch (e) {
     console.error("[scan/image]", e.message);
     res.status(e.status || 500).json({ error: e.message });
   }
+});
+
+// GET /api/faq?topic=
+// Konteks: Q&A konseptual dari kelompok PahamIn (SakitKepala, K02), dipanggil
+// server-ke-server (mengikuti panduan integrasi mereka sendiri). Topik yang
+// belum punya Q&A di PahamIn bukan error, cuma balas items kosong.
+app.get("/api/faq", requireApiKey, async (req, res) => {
+  const topic = String(req.query.topic || "").trim().slice(0, 80);
+  if (!topic) return res.status(400).json({ error: "Query 'topic' is required" });
+  const items = pahamin.isEnabled() ? await pahamin.getQaForTopic(topic) : [];
+  res.json({ topic, items });
 });
 
 // GET /api/content/:topic

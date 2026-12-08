@@ -9,11 +9,11 @@ services:
     environment:
       - PORT=80
       - API_KEY=lensajar-demo-key
-      # Key per kelompok, format nama:key dipisah koma. Isi di .env
-      - API_KEYS=${API_KEYS:-}
-      # Kunci Gemini API untuk mengenali benda dari foto kamera.
-      # Isi di file .env (sejajar file ini): GEMINI_API_KEY=xxxx
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - NOBAR_API_URL=${NOBAR_API_URL:-https://kelompokfarizriko.stei.site/api}
+      - NOBAR_API_KEY=${NOBAR_API_KEY:-}
+      - PAHAMIN_API_URL=${PAHAMIN_API_URL:-https://sakitkepala.stei.site/api/public/v1}
+      - PAHAMIN_API_KEY=${PAHAMIN_API_KEY:-}
     mem_limit: 256m
     cpus: 0.5

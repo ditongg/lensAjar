@@ -140,6 +140,20 @@ export async function getContent(topic, meta = {}) {
   }
 }
 
+// ---------- Q&A konseptual dari PahamIn (lewat server LensAjar) ----------
+// Dipakai di layar Materi. Tidak pernah melempar error -- kalau gagal/kosong
+// cukup balas array kosong, supaya bagian Q&A otomatis disembunyikan.
+export async function getFaq(topic) {
+  const q = String(topic || "").trim();
+  if (!q) return [];
+  try {
+    const data = await request(`/faq?topic=${encodeURIComponent(q)}`, { timeout: 6000 });
+    return Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
 // Kontrak server lama: candidate_topics berisi { subject, topic }
 function normalizeScan(data, query) {
   const topics = (data?.candidate_topics || []).map((t) => {
@@ -155,5 +169,5 @@ function normalizeScan(data, query) {
     };
   });
   const detected = data?.detected || { id: String(data?.object || query).toLowerCase(), name: data?.object || query, emoji: "🔎" };
-  return { object: data?.object || query, detected, candidate_topics: topics };
+  return { object: data?.object || query, detected, candidate_topics: topics, videos: Array.isArray(data?.videos) ? data.videos : [] };
 }

@@ -21,6 +21,7 @@ import { T, Card, Chip, Button, StateView, SourceBadge } from "../../src/compone
 import Mascot from "../../src/components/Mascot";
 import TopicRow from "../../src/components/TopicRow";
 import ContentTypeBar from "../../src/components/ContentTypeBar";
+import VideoSection from "../../src/components/VideoSection";
 import { buildContentItems, countByType, filterItems, groupBySubject, typeOf } from "../../src/lib/contentItems";
 import { scanObject, scanImage } from "../../src/services/ApiService";
 import { useAuth } from "../../src/lib/auth";
@@ -323,6 +324,11 @@ function ResultView({ result, photo, bottomSpace, saved, onSave, isDone, onAgain
               <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={20} color={saved ? "#fff" : COLORS.primary} />
             </Pressable>
           </Card>
+
+          {/* Video kurasi NobarIlmu untuk benda ini (dikirim server lewat field `videos`) */}
+          <View style={{ marginTop: 18 }}>
+            <VideoSection videos={result.videos} searchQuery={result.detected.name} />
+          </View>
 
           <T w="black" size={18} style={{ marginTop: 22 }}>Mau belajar apa dari {result.detected.name.toLowerCase()}?</T>
           <T size={13} color={COLORS.muted} style={{ marginBottom: 12 }}>Pilih jenis konten, lalu topiknya</T>

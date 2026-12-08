@@ -6,7 +6,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Screen, T, Card, Button, StateView, SourceBadge } from "../../src/components/ui";
 import Mascot from "../../src/components/Mascot";
-import { getContent } from "../../src/services/ApiService";
+import { getContent, getFaq } from "../../src/services/ApiService";
 import { useAuth } from "../../src/lib/auth";
 import { COLORS, subjectStyle } from "../../src/lib/theme";
 
@@ -35,11 +35,14 @@ export default function Materi() {
   const [result, setResult] = useState(null);
   // Kuis baru muncul setelah pengguna menekan tombol "Lanjut ke kuis".
   const [showQuiz, setShowQuiz] = useState(false);
+  // Q&A konseptual dari PahamIn untuk topik ini (bisa kosong, itu normal).
+  const [faq, setFaq] = useState([]);
 
   const load = useCallback(() => {
     setError("");
     setData(null);
     setShowQuiz(false);
+    setFaq([]);
     const meta = String(id).startsWith("ai-") ? { title, subject, level, object, reason, minutes } : {};
     getContent(String(id), meta)
       .then(setData)
@@ -47,6 +50,18 @@ export default function Materi() {
   }, [id, title, subject, level, object, reason, minutes]);
 
   useEffect(load, [load]);
+
+  // Ambil Q&A PahamIn begitu judul topiknya diketahui (terpisah dari materi
+  // utama supaya materi tetap tampil walau PahamIn lambat/mati).
+  useEffect(() => {
+    const t = data?.title || data?.topic;
+    if (!t) return;
+    let alive = true;
+    getFaq(t).then((items) => alive && setFaq(items));
+    return () => {
+      alive = false;
+    };
+  }, [data?.title, data?.topic]);
 
   const back = (
     <Pressable onPress={() => router.back()} style={styles.back} accessibilityLabel="Kembali">
@@ -140,6 +155,33 @@ export default function Materi() {
             );
           })}
         </Card>
+      )}
+
+      {faq.length > 0 && (
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: "/chat",
+              params: {
+                topic: data.title || data.topic || "",
+                subject: data.subject || "",
+                object: object || data.object || "",
+              },
+            })
+          }
+          style={({ pressed }) => [styles.chatBtn, { borderColor: s.color, opacity: pressed ? 0.85 : 1 }]}
+        >
+          <View style={[styles.chatBtnIcon, { backgroundColor: s.soft }]}>
+            <Ionicons name="chatbubble-ellipses" size={20} color={s.color} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <T w="bold" style={{ lineHeight: 20 }}>Tanya soal materi ini</T>
+            <T size={12} color={COLORS.muted} style={{ lineHeight: 17 }}>
+              {faq.length} pertanyaan yang sering ditanyakan, dari PahamIn
+            </T>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
+        </Pressable>
       )}
 
       {data.ai && (
@@ -238,4 +280,6 @@ const styles = StyleSheet.create({
   optWrong: { borderColor: COLORS.danger, backgroundColor: COLORS.dangerSoft },
   radio: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: COLORS.line },
   result: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: COLORS.bg, borderRadius: 18, padding: 12, marginBottom: 12 },
+  chatBtn: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "#fff", borderWidth: 1.5, borderRadius: 18, padding: 14, marginBottom: 12 },
+  chatBtnIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
 });
