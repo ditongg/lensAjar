@@ -65,7 +65,11 @@ function toVideo(v, cls) {
 
 // Petakan benda hasil scan -> tag NobarIlmu. Isi sesudah Riko mengirim daftar tag.
 // Contoh: { "ponsel": ["gawai", "teknologi"], "bola": ["olahraga"] }
-const TAG_MAP = {};
+const TAG_MAP = {
+  "roda sepeda": ["roda", "lingkaran"],
+  bola: ["geometri"],
+  jendela: ["geometri"],
+};
 
 async function lookup(object) {
   const tags = [...new Set([object, ...(TAG_MAP[object] || [])])];
