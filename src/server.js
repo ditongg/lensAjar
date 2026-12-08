@@ -5,6 +5,22 @@ app.use(express.json({ limit: "6mb" }));
 const PORT = process.env.PORT || 80;
 const API_KEY = process.env.API_KEY || "lensajar-demo-key";
 
+// API key per kelompok. Isi di .env (bukan di kode / GitHub):
+//   API_KEYS=sakitkepala:<key1>,nobarilmu:<key2>
+// Tiap kelompok punya key sendiri, jadi bisa dicabut satu per satu tanpa
+// mengganggu yang lain. API_KEY lama tetap berlaku sebagai klien "default"
+// (dipakai app mobile LensAjar). Key disimpan sebagai hash di memori.
+const crypto = require("crypto");
+const hashKey = (k) => crypto.createHash("sha256").update(String(k)).digest("hex");
+const CLIENTS = new Map(); // hash(key) -> nama klien
+CLIENTS.set(hashKey(API_KEY), "default");
+for (const pair of (process.env.API_KEYS || "").split(",")) {
+  const i = pair.indexOf(":");
+  const name = pair.slice(0, i).trim();
+  const key = pair.slice(i + 1).trim();
+  if (i > 0 && name && key) CLIENTS.set(hashKey(key), name);
+}
+
 // --- "Domain data" untuk Tugas 2/3 (LensAjar core service) ---
 // Disinkronkan dengan katalog cadangan offline yang dipakai mobile app
 // (mobile/src/lib/catalog.js) supaya hasil dari server sama persis
@@ -296,9 +312,12 @@ Balas HANYA JSON: {"name":"nama benda bahasa Indonesia","emoji":"satu emoji","to
 // --- simple API key check (per Tugas 2/3 registry: auth method = API key) ---
 function requireApiKey(req, res, next) {
   const key = req.header("x-api-key");
-  if (!key || key !== API_KEY) {
+  const client = key ? CLIENTS.get(hashKey(key)) : null;
+  if (!client) {
     return res.status(401).json({ error: "Unauthorized: missing or invalid x-api-key header" });
   }
+  req.client = client; // nama kelompok pemilik key (untuk log)
+  console.log(`[api] ${client} ${req.method} ${req.path}`);
   next();
 }
 
