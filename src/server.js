@@ -7,6 +7,19 @@ app.use(express.json({ limit: "6mb" }));
 const PORT = process.env.PORT || 80;
 const API_KEY = process.env.API_KEY || "lensajar-demo-key";
 
+// Key per kelompok: API_KEYS="nama:key,nama2:key2" (key disimpan sebagai hash).
+// API_KEY lama tetap berlaku dengan nama "default".
+const crypto = require("crypto");
+const hashKey = (k) => crypto.createHash("sha256").update(String(k)).digest("hex");
+const CLIENTS = new Map();
+CLIENTS.set(hashKey(API_KEY), "default");
+for (const pair of (process.env.API_KEYS || "").split(",")) {
+  const i = pair.indexOf(":");
+  const name = pair.slice(0, i).trim();
+  const key = pair.slice(i + 1).trim();
+  if (i > 0 && name && key) CLIENTS.set(hashKey(key), name);
+}
+
 // --- "Domain data" untuk Tugas 2/3 (LensAjar core service) ---
 // Disinkronkan dengan katalog cadangan offline yang dipakai mobile app
 // (mobile/src/lib/catalog.js) supaya hasil dari server sama persis
@@ -386,9 +399,12 @@ Balas HANYA JSON: {"name":"nama benda bahasa Indonesia","emoji":"satu emoji","to
 // --- simple API key check (per Tugas 2/3 registry: auth method = API key) ---
 function requireApiKey(req, res, next) {
   const key = req.header("x-api-key");
-  if (!key || key !== API_KEY) {
+  const client = key ? CLIENTS.get(hashKey(key)) : null;
+  if (!client) {
     return res.status(401).json({ error: "Unauthorized: missing or invalid x-api-key header" });
   }
+  req.client = client;
+  console.log(`[api] ${client} ${req.method} ${req.path}`);
   next();
 }
 
