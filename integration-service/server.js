@@ -48,11 +48,11 @@ app.get("/videos", requireApiKey, async (req, res) => {
   const object = String(req.query.object || "").trim();
   if (!object) return res.status(400).json({ error: "object required" });
   try {
-    const videos = await nobar.getVideosForObject(object);
-    res.json({ object, videos });
+    const { videos, status } = await nobar.getVideosStatus(object);
+    res.json({ object, videos, status });
   } catch (e) {
     console.warn("[integration-service] /videos gagal:", e.message);
-    res.json({ object, videos: [] });
+    res.json({ object, videos: [], status: "unavailable" });
   }
 });
 
@@ -60,11 +60,11 @@ app.get("/faq", requireApiKey, async (req, res) => {
   const topic = String(req.query.topic || "").trim();
   if (!topic) return res.status(400).json({ error: "topic required" });
   try {
-    const items = await pahamin.getQaForTopic(topic);
-    res.json({ topic, items });
+    const { items, status } = await pahamin.getQaStatus(topic);
+    res.json({ topic, items, status });
   } catch (e) {
     console.warn("[integration-service] /faq gagal:", e.message);
-    res.json({ topic, items: [] });
+    res.json({ topic, items: [], status: "unavailable" });
   }
 });
 

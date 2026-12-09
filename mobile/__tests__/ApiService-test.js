@@ -33,6 +33,19 @@ describe("ApiService (LensAjar API)", () => {
     expect(res.candidate_topics[0].id).toBe("fotosintesis");
   });
 
+  test("scanObject meneruskan videos_status dari server (layanan video mati)", async () => {
+    fetch.mockReturnValue(ok({ object: "apple", candidate_topics: [{ subject: "Biologi", topic: "Fotosintesis" }], videos: [], videos_status: "unavailable" }));
+    const res = await Api.scanObject("apple");
+    expect(res.videos).toEqual([]);
+    expect(res.videosStatus).toBe("unavailable");
+  });
+
+  test("scanObject: tanpa videos_status dianggap ok", async () => {
+    fetch.mockReturnValue(ok({ object: "apple", candidate_topics: [{ subject: "Biologi", topic: "Fotosintesis" }] }));
+    const res = await Api.scanObject("apple");
+    expect(res.videosStatus).toBe("ok");
+  });
+
   test("scanObject memakai data offline saat server 502", async () => {
     fetch.mockReturnValue(fail(502, null));
     const res = await Api.scanObject("roda sepeda");

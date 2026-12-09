@@ -20,7 +20,8 @@ const KEY = process.env.NOBAR_API_KEY || "";
 
 const TIMEOUT_MS = 6000;
 const TTL_OK_MS = 10 * 60 * 1000; // hasil berisi: simpan 10 menit
-const TTL_EMPTY_MS = 2 * 60 * 1000; // hasil kosong / gagal: simpan 2 menit
+const TTL_EMPTY_MS = 2 * 60 * 1000; // hasil kosong: simpan 2 menit
+const TTL_DOWN_MS = 20 * 1000; // NobarIlmu tidak terjangkau: coba lagi cepat
 const MAX_CLASSES = 3;
 const MAX_VIDEOS = 6;
 
@@ -71,22 +72,34 @@ const TAG_MAP = {
   jendela: ["geometri"],
 };
 
+// Hasil: { videos, status }. status "unavailable" kalau SEMUA panggilan ke
+// NobarIlmu gagal (mati / timeout / key ditolak); "ok" kalau tidak.
 async function lookup(object) {
   const tags = [...new Set([object, ...(TAG_MAP[object] || [])])];
   const found = new Map();
 
-  const results = await Promise.all(tags.map((t) => nobarGet(`/classes?tag=${encodeURIComponent(t)}`)));
+  let calls = 0;
+  let failed = 0;
+  const get = async (path) => {
+    calls += 1;
+    const r = await nobarGet(path);
+    if (r === null) failed += 1;
+    return r;
+  };
+  const statusNow = () => (calls > 0 && failed === calls ? "unavailable" : "ok");
+
+  const results = await Promise.all(tags.map((t) => get(`/classes?tag=${encodeURIComponent(t)}`)));
   results.forEach((r) => (r?.data || []).forEach((c) => found.set(c.id, c)));
 
   // Cadangan: cari di judul kelas.
   if (found.size === 0) {
-    const r = await nobarGet(`/classes?q=${encodeURIComponent(object)}`);
+    const r = await get(`/classes?q=${encodeURIComponent(object)}`);
     (r?.data || []).forEach((c) => found.set(c.id, c));
   }
-  if (found.size === 0) return [];
+  if (found.size === 0) return { videos: [], status: statusNow() };
 
   const classes = [...found.values()].slice(0, MAX_CLASSES);
-  const details = await Promise.all(classes.map((c) => nobarGet(`/classes/${c.slug || c.id}`)));
+  const details = await Promise.all(classes.map((c) => get(`/classes/${c.slug || c.id}`)));
 
   const videos = [];
   details.forEach((d, i) => {
@@ -96,26 +109,35 @@ async function lookup(object) {
       .filter((v) => !v.status || v.status === "disetujui")
       .forEach((v) => videos.push(toVideo(v, classes[i])));
   });
-  return videos.slice(0, MAX_VIDEOS);
+  return { videos: videos.slice(0, MAX_VIDEOS), status: statusNow() };
 }
 
-// Hasil: array video. Kalau key kosong, server NobarIlmu mati, atau benda tidak punya kelas,
-// hasilnya [] dan aplikasi memakai link pencarian YouTube.
-async function getVideosForObject(objectName) {
+// Hasil: { videos, status }.
+//   status "ok"          -> NobarIlmu menjawab (videos boleh kosong = benda tidak punya kelas)
+//   status "unavailable" -> NobarIlmu tidak terjangkau; aplikasi menampilkan pesan khusus
+//   status "disabled"    -> key belum diisi
+async function getVideosStatus(objectName) {
   const object = norm(objectName);
-  if (!object || !isEnabled()) return [];
+  if (!object) return { videos: [], status: "ok" };
+  if (!isEnabled()) return { videos: [], status: "disabled" };
 
   const hit = cache.get(object);
   if (hit && hit.exp > Date.now()) return hit.value;
 
-  let value = [];
+  let value = { videos: [], status: "unavailable" };
   try {
     value = await lookup(object);
   } catch (e) {
     console.warn("[nobar] error tak terduga:", e.message);
   }
-  cache.set(object, { exp: Date.now() + (value.length ? TTL_OK_MS : TTL_EMPTY_MS), value });
+  const ttl = value.status === "unavailable" ? TTL_DOWN_MS : value.videos.length ? TTL_OK_MS : TTL_EMPTY_MS;
+  cache.set(object, { exp: Date.now() + ttl, value });
   return value;
 }
 
-module.exports = { isEnabled, getVideosForObject };
+// Versi lama (hanya array video), tetap ada supaya pemanggil lama tidak rusak.
+async function getVideosForObject(objectName) {
+  return (await getVideosStatus(objectName)).videos;
+}
+
+module.exports = { isEnabled, getVideosForObject, getVideosStatus };

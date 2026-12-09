@@ -475,13 +475,16 @@ app.get("/api/health", (req, res) => {
 
 // Ambil video kurasi NobarIlmu untuk sebuah benda, tanpa pernah membuat
 // /api/scan atau /api/scan/image gagal kalau NobarIlmu sedang bermasalah.
-async function getVideosSafe(objectName) {
-  if (!integration.isEnabled()) return [];
+// Hasilnya { videos, videos_status }. videos_status: "ok" | "unavailable"
+// (NobarIlmu / layanan integrasi mati) | "disabled" (belum dikonfigurasi).
+async function videoFields(objectName) {
+  if (!integration.isEnabled()) return { videos: [], videos_status: "disabled" };
   try {
-    return await integration.getVideosForObject(objectName);
+    const r = await integration.getVideosWithStatus(objectName);
+    return { videos: r.videos, videos_status: r.status };
   } catch (e) {
-    console.warn("[integration] getVideosForObject gagal:", e.message);
-    return [];
+    console.warn("[integration] getVideosWithStatus gagal:", e.message);
+    return { videos: [], videos_status: "unavailable" };
   }
 }
 
@@ -503,7 +506,7 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
       object: objectName,
       detected: { id: obj.id, name: obj.name, emoji: obj.emoji },
       candidate_topics: mergeTopics(obj, []),
-      videos: await getVideosSafe(obj.name),
+      ...(await videoFields(obj.name)),
     });
   }
 
@@ -523,7 +526,7 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
       object: objectName,
       detected: { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       candidate_topics,
-      videos: await getVideosSafe(name),
+      ...(await videoFields(name)),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -568,7 +571,7 @@ Balas HANYA JSON:
         : { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       confidence: Number(ai.confidence) || null,
       candidate_topics,
-      videos: await getVideosSafe(catalogObj ? catalogObj.name : name),
+      ...(await videoFields(catalogObj ? catalogObj.name : name)),
     });
   } catch (e) {
     console.error("[scan/image]", e.message);
@@ -583,8 +586,8 @@ Balas HANYA JSON:
 app.get("/api/faq", requireApiKey, async (req, res) => {
   const topic = String(req.query.topic || "").trim().slice(0, 80);
   if (!topic) return res.status(400).json({ error: "Query 'topic' is required" });
-  const items = integration.isEnabled() ? await integration.getQaForTopic(topic) : [];
-  res.json({ topic, items });
+  const r = integration.isEnabled() ? await integration.getQaWithStatus(topic) : { items: [], status: "disabled" };
+  res.json({ topic, items: r.items, status: r.status });
 });
 
 // GET /api/content/:topic

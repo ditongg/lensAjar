@@ -172,5 +172,5 @@ function normalizeScan(data, query) {
     };
   });
   const detected = data?.detected || { id: String(data?.object || query).toLowerCase(), name: data?.object || query, emoji: "🔎" };
-  return { object: data?.object || query, detected, candidate_topics: topics, videos: Array.isArray(data?.videos) ? data.videos : [] };
+  return { object: data?.object || query, detected, candidate_topics: topics, videos: Array.isArray(data?.videos) ? data.videos : [], videosStatus: data?.videos_status || "ok" };
 }

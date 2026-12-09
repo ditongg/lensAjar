@@ -52,4 +52,26 @@ async function getQaForTopic(topic) {
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-module.exports = { isEnabled, getVideosForObject, getQaForTopic };
+// Versi dengan status, supaya aplikasi bisa membedakan "memang tidak ada" dari
+// "layanan sedang tidak tersedia".
+//   status: "ok" | "unavailable" (layanan integrasi / NobarIlmu / PahamIn mati)
+//           | "disabled" (INTEGRATION_SERVICE_URL kosong)
+async function getVideosWithStatus(objectName) {
+  const object = String(objectName || "").trim();
+  if (!object) return { videos: [], status: "ok" };
+  if (!BASE) return { videos: [], status: "disabled" };
+  const data = await get(`/videos?object=${encodeURIComponent(object)}`);
+  if (!data) return { videos: [], status: "unavailable" };
+  return { videos: Array.isArray(data.videos) ? data.videos : [], status: data.status || "ok" };
+}
+
+async function getQaWithStatus(topic) {
+  const key = String(topic || "").trim();
+  if (!key) return { items: [], status: "ok" };
+  if (!BASE) return { items: [], status: "disabled" };
+  const data = await get(`/faq?topic=${encodeURIComponent(key)}`);
+  if (!data) return { items: [], status: "unavailable" };
+  return { items: Array.isArray(data.items) ? data.items : [], status: data.status || "ok" };
+}
+
+module.exports = { isEnabled, getVideosForObject, getQaForTopic, getVideosWithStatus, getQaWithStatus };

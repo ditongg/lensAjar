@@ -21,11 +21,12 @@ async function openUrl(url) {
 // Komponen tampilan saja: tidak memanggil API apa pun.
 // Server LensAjar yang mengambil video dari NobarIlmu dan mengirimnya lewat respons scan.
 //
-//   <VideoSection videos={hasilScan.videos} searchQuery={namaBenda} />
+//   <VideoSection videos={hasilScan.videos} searchQuery={namaBenda} status={hasilScan.videosStatus} />
 //
 // - videos      : [{ id, title, url, thumbnail, durationSec, classTitle? }] (boleh kosong/undefined)
 // - searchQuery : dipakai untuk link pencarian YouTube kalau videos kosong
-export default function VideoSection({ videos, searchQuery }) {
+// - status      : "unavailable" kalau NobarIlmu sedang tidak terjangkau -> tampil pesan khusus
+export default function VideoSection({ videos, searchQuery, status }) {
   const list = Array.isArray(videos) ? videos : [];
 
   if (list.length === 0) {
@@ -34,6 +35,15 @@ export default function VideoSection({ videos, searchQuery }) {
       `${searchQuery} pembelajaran`
     )}`;
     return (
+      <View>
+        {status === "unavailable" ? (
+          <View style={styles.notice} accessibilityRole="alert">
+            <Ionicons name="cloud-offline-outline" size={16} color="#B26A00" />
+            <Text style={styles.noticeText}>
+              Video dari NobarIlmu sedang tidak tersedia. Kamu masih bisa mencari video di YouTube.
+            </Text>
+          </View>
+        ) : null}
       <Pressable
         onPress={() => openUrl(url)}
         style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
@@ -49,6 +59,7 @@ export default function VideoSection({ videos, searchQuery }) {
         </View>
         <Ionicons name="chevron-forward" size={18} color="#8A86A8" />
       </Pressable>
+      </View>
     );
   }
 
@@ -94,4 +105,6 @@ const styles = StyleSheet.create({
   playBig: { width: 44, height: 44, borderRadius: 14, backgroundColor: "#D9304F", alignItems: "center", justifyContent: "center" },
   videoTitle: { fontSize: 14, fontWeight: "700", color: "#1E1B3A" },
   meta: { fontSize: 12, color: "#8A86A8", marginTop: 2 },
+  notice: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: "#FFF4E0", borderRadius: 12, padding: 10, marginBottom: 8 },
+  noticeText: { flex: 1, fontSize: 12, color: "#8A5A00" },
 });

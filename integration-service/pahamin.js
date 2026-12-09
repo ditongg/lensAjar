@@ -55,13 +55,16 @@ async function get(path) {
 // Ambil pasangan tanya-jawab untuk satu topik (maks 6, cukup untuk 1 layar materi).
 // Tidak pernah melempar error — kegagalan apa pun balik array kosong, atau
 // cache lama kalau sempat berhasil sebelumnya.
-async function getQaForTopic(topic) {
+// Hasil: { items, status } -- status "ok" | "unavailable" (PahamIn gagal dan
+// tidak ada cache) | "disabled" (key belum diisi).
+async function getQaStatus(topic) {
   const key = norm(topic);
-  if (!key || key.length < 2 || !isEnabled()) return [];
+  if (!isEnabled()) return { items: [], status: "disabled" };
+  if (!key || key.length < 2) return { items: [], status: "ok" };
 
   const hit = cache.get(key);
   const now = Date.now();
-  if (hit && hit.exp > now) return hit.items;
+  if (hit && hit.exp > now) return { items: hit.items, status: "ok" };
 
   const data = await get(`/qa?topic=${encodeURIComponent(key)}&limit=6`);
   const items = Array.isArray(data?.items)
@@ -73,10 +76,15 @@ async function getQaForTopic(topic) {
 
   if (items) {
     cache.set(key, { exp: now + (items.length ? TTL_OK_MS : TTL_EMPTY_MS), items });
-    return items;
+    return { items, status: "ok" };
   }
   // gagal/timeout -> pakai cache lama kalau ada walau sudah kedaluwarsa, else kosong
-  return hit ? hit.items : [];
+  return hit ? { items: hit.items, status: "ok" } : { items: [], status: "unavailable" };
 }
 
-module.exports = { isEnabled, getQaForTopic };
+// Versi lama (hanya array), tetap ada supaya pemanggil lama tidak rusak.
+async function getQaForTopic(topic) {
+  return (await getQaStatus(topic)).items;
+}
+
+module.exports = { isEnabled, getQaForTopic, getQaStatus };

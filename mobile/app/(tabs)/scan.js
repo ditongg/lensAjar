@@ -327,7 +327,7 @@ function ResultView({ result, photo, bottomSpace, saved, onSave, isDone, onAgain
 
           {/* Video kurasi NobarIlmu untuk benda ini (dikirim server lewat field `videos`) */}
           <View style={{ marginTop: 18 }}>
-            <VideoSection videos={result.videos} searchQuery={result.detected.name} />
+            <VideoSection videos={result.videos} searchQuery={result.detected.name} status={result.videosStatus} />
           </View>
 
           <T w="black" size={18} style={{ marginTop: 22 }}>Mau belajar apa dari {result.detected.name.toLowerCase()}?</T>
