@@ -8,7 +8,7 @@ services:
       - "80"   # hanya internal; akses publik lewat gateway
     environment:
       - PORT=80
-      - API_KEY=lensajar-demo-key
+      - API_KEY=${API_KEY:-lensajar-demo-key}
       - API_KEYS=${API_KEYS:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
