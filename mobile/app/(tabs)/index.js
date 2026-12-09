@@ -11,7 +11,6 @@ import { useAuth } from "../../src/lib/auth";
 import { summarize, recommend } from "../../src/lib/progress";
 import { findModule, toTopic } from "../../src/lib/catalog";
 import { COLORS, GRADIENTS, SHADOW } from "../../src/lib/theme";
-import ChatFab from "../../src/components/ChatFab";
 
 // Beranda: sapaan, statistik, progres hari ini, topik untuk kamu
 export default function Beranda() {
@@ -141,7 +140,6 @@ export default function Beranda() {
           )}
         </View>
       </ScrollView>
-      <ChatFab />
     </View>
   );
 }

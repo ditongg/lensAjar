@@ -3,19 +3,23 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
-// Jarak dari atas tab bar ke tombol. Naikkan atau turunkan angka ini kalau
+// Jarak dari bawah layar ke tombol. Naikkan atau turunkan angka ini kalau
 // posisinya kurang pas di HP-mu.
-const ABOVE_TAB_BAR = 72;
+const ABOVE_BOTTOM = 20;
 
-// Tombol mengambang "Tanya AI". Menaruhnya di Beranda:
-//   <View style={{ flex: 1 }}>
-//     <ScrollView>...isi beranda...</ScrollView>
-//     <ChatFab />
-//   </View>
-// ChatFab harus berada di LUAR ScrollView, supaya tidak ikut bergulir.
+// Tombol mengambang "chatbot per materi" (Q&A PahamIn khusus topik yang
+// sedang dibuka). Dipakai di layar Materi, DI LUAR ScrollView komponen
+// Screen, lewat Fragment supaya tetap diam saat halaman digulir:
+//   return (
+//     <>
+//       <Screen>...isi materi...</Screen>
+//       <ChatFab object="daun" subject="Biologi" topic="Fotosintesis" />
+//     </>
+//   );
 //
-// Tanpa props, ia membuka chat umum. Props opsional membawa konteks:
-//   <ChatFab object="bola" subject="Fisika" topic="Gaya dan Pantulan" />
+// Selalu kirim context topik materi yang sedang dibuka, supaya Q&A yang
+// ditampilkan di layar chat sesuai dengan modul itu (chatbot PahamIn
+// bergantung pada materi, bukan obrolan umum).
 export default function ChatFab({ object, subject, topic }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -32,10 +36,10 @@ export default function ChatFab({ object, subject, topic }) {
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="Tanya AI"
+      accessibilityLabel="Tanya soal materi ini"
       style={({ pressed }) => [
         styles.fab,
-        { bottom: insets.bottom + ABOVE_TAB_BAR },
+        { bottom: insets.bottom + ABOVE_BOTTOM },
         pressed && styles.pressed,
       ]}
     >
