@@ -144,16 +144,23 @@ export async function getContent(topic, meta = {}) {
 }
 
 // ---------- Q&A konseptual dari PahamIn (lewat server LensAjar) ----------
-// Dipakai di layar Materi. Tidak pernah melempar error -- kalau gagal/kosong
-// cukup balas array kosong, supaya bagian Q&A otomatis disembunyikan.
+// Dipakai di layar chat. Tidak pernah melempar error -- kalau gagal/kosong
+// cukup balas items kosong, supaya chat tetap bisa dipakai (fallback jawaban).
+// status: "ok" (berhasil, mungkin memang kosong) | "disabled" (integrasi belum
+// diaktifkan di server) | "unavailable" (PahamIn/integration-service sedang
+// tidak bisa dihubungi) -- dipakai UI buat kasih pesan yang pas, bukan
+// menyamakan semua kemungkinan jadi "belum ada data".
 export async function getFaq(topic) {
   const q = String(topic || "").trim();
-  if (!q) return [];
+  if (!q) return { items: [], status: "ok" };
   try {
     const data = await request(`/faq?topic=${encodeURIComponent(q)}`, { timeout: 6000 });
-    return Array.isArray(data?.items) ? data.items : [];
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      status: data?.status || "ok",
+    };
   } catch {
-    return [];
+    return { items: [], status: "unavailable" };
   }
 }
 

@@ -76,6 +76,7 @@ export default function Chat() {
   const { object, subject, topic } = useLocalSearchParams();
   const [loading, setLoading] = useState(true);
   const [questions, setQuestions] = useState([]);
+  const [faqStatus, setFaqStatus] = useState("ok");
   // Riwayat percakapan: pertanyaan dari chip ATAU ketikan bebas, dan balasannya.
   const [thread, setThread] = useState([]);
   const [askedIds, setAskedIds] = useState(new Set());
@@ -87,9 +88,10 @@ export default function Chat() {
     let alive = true;
     setLoading(true);
     getFaq(topic || object || "")
-      .then((items) => {
+      .then(({ items, status }) => {
         if (!alive) return;
         setQuestions(items.map((qa, i) => ({ id: `q${i}`, ...qa })));
+        setFaqStatus(status);
       })
       .finally(() => alive && setLoading(false));
     return () => {
@@ -203,8 +205,11 @@ export default function Chat() {
             {!loading && questions.length === 0 && thread.length === 0 && (
               <View style={[styles.bubble, styles.bubbleBot]}>
                 <T size={14} color={COLORS.muted} style={{ lineHeight: 20 }}>
-                  Belum ada data pertanyaan dari PahamIn untuk topik ini. Kamu tetap bisa coba tanya,
-                  tapi aku mungkin belum bisa jawab -- coba juga tanyakan ke guru atau orang tuamu ya!
+                  {faqStatus === "unavailable"
+                    ? "Layanan Q&A PahamIn sedang tidak bisa dihubungi (bukan berarti topik ini tidak ada datanya). Coba lagi beberapa saat, atau tanyakan ke guru/orang tuamu dulu ya."
+                    : faqStatus === "disabled"
+                      ? "Fitur tanya-jawab PahamIn belum diaktifkan di server. Coba tanyakan ke guru atau orang tuamu ya!"
+                      : "Belum ada data pertanyaan dari PahamIn untuk topik ini. Kamu tetap bisa coba tanya, tapi aku mungkin belum bisa jawab -- coba juga tanyakan ke guru atau orang tuamu ya!"}
                 </T>
               </View>
             )}
