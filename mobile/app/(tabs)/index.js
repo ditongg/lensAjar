@@ -43,13 +43,6 @@ export default function Beranda() {
             <Pressable style={styles.roundBtn} onPress={() => router.push("/profil")} accessibilityLabel="Menu">
               <Ionicons name="menu" size={20} color={COLORS.text} />
             </Pressable>
-            <Pressable style={styles.roundBtn} onPress={() => router.push("/progres")} accessibilityLabel="Notifikasi">
-              <Ionicons name="notifications-outline" size={19} color={COLORS.text} />
-              {left > 0 && <View style={styles.dot} />}
-            </Pressable>
-            <Pressable style={styles.roundBtn} onPress={() => router.push("/scan")} accessibilityLabel="Cari objek">
-              <Ionicons name="search" size={19} color={COLORS.text} />
-            </Pressable>
           </View>
 
           <View style={styles.greetRow}>

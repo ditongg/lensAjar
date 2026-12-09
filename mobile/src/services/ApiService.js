@@ -136,7 +136,10 @@ export async function getContent(topic, meta = {}) {
         notice: e.message,
       };
     }
-    throw new ApiError("Konten belum tersedia untuk topik ini", 404);
+    // Tidak ada katalog offline maupun data AI buat topik ini -> teruskan
+    // pesan error ASLI dari server (jangan ditimpa pesan generik), supaya
+    // informasinya tetap akurat buat debugging maupun ditampilkan ke user.
+    throw e;
   }
 }
 
