@@ -1,0 +1,543 @@
+openapi: 3.0.3
+info:
+  title: LensAjar Core API
+  description: >
+    Kontrak API microservice inti LensAjar: pemindaian objek/foto,
+    pencarian video terkait (NobarIlmu), FAQ konseptual dan sesi belajar AI
+    (PahamIn), serta konten belajar yang dipersonalisasi per topik.
+    Lihat juga integration-service/README.txt untuk kontrak ke partner
+    eksternal (NobarIlmu & PahamIn) yang dikonsumsi lewat layanan terpisah.
+  version: "1.0.0"
+  contact:
+    name: LensAjar
+servers:
+  - url: https://imut.stei.site/api
+    description: Produksi (lewat Cloudflare Tunnel + gateway Nginx)
+  - url: http://localhost/api
+    description: Lokal (lewat gateway Nginx di STB, port 80)
+
+tags:
+  - name: Scan
+    description: Pengenalan & interaksi objek (object recognition)
+  - name: FAQ & Sesi AI
+    description: Integrasi PahamIn (FAQ statis + sesi belajar AI)
+  - name: Konten
+    description: Konten belajar yang dipersonalisasi per topik
+  - name: Sistem
+    description: Health check & dokumentasi
+
+components:
+  securitySchemes:
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: >
+        Diisi dengan nilai API_KEY (atau salah satu value di API_KEYS)
+        yang dikonfigurasi di server. Semua endpoint di bawah /api/
+        membutuhkan ini kecuali /api/health, /api/docs, dan /api.
+
+  schemas:
+    CandidateTopic:
+      type: object
+      properties:
+        subject:
+          type: string
+          example: Biologi
+        topic:
+          type: string
+          example: "Fotosintesis & struktur buah"
+
+    DetectedObject:
+      type: object
+      properties:
+        id:
+          type: string
+          example: apel
+        name:
+          type: string
+          example: Apel
+        emoji:
+          type: string
+          example: "🍎"
+
+    CuratedVideo:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        thumbnail:
+          type: string
+          format: uri
+        durationSec:
+          type: integer
+        curated:
+          type: boolean
+          example: true
+        classTitle:
+          type: string
+          nullable: true
+        category:
+          type: string
+          nullable: true
+
+    YoutubeVideo:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        thumbnail:
+          type: string
+          format: uri
+        durationSec:
+          type: integer
+        curated:
+          type: boolean
+          example: false
+        channel:
+          type: string
+          nullable: true
+
+    ScanResult:
+      type: object
+      properties:
+        object:
+          type: string
+        detected:
+          $ref: '#/components/schemas/DetectedObject'
+        confidence:
+          type: number
+          nullable: true
+          description: Hanya ada di respons /api/scan/image
+        candidate_topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/CandidateTopic'
+        videos:
+          type: array
+          items:
+            $ref: '#/components/schemas/CuratedVideo'
+          description: Video yang sudah dikurasi NobarIlmu
+        videos_youtube:
+          type: array
+          items:
+            $ref: '#/components/schemas/YoutubeVideo'
+          description: >
+            Video YouTube yang BELUM dikurasi — fallback resmi dari
+            NobarIlmu saat katalog kurasi mereka belum menjangkau topik ini.
+        youtube_status:
+          type: string
+          enum: [ok, cache, off, unavailable]
+          description: Status subsistem YouTube milik NobarIlmu sendiri
+        videos_status:
+          type: string
+          enum: [ok, disabled, unavailable]
+          description: Status keseluruhan fitur video (integration-service/NobarIlmu)
+
+    FaqItem:
+      type: object
+      properties:
+        q:
+          type: string
+        a:
+          type: string
+
+    FaqResponse:
+      type: object
+      properties:
+        topic:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FaqItem'
+        status:
+          type: string
+          enum: [ok, disabled, unavailable]
+
+    TanyaSesiRequest:
+      type: object
+      required: [externalUserId, topic, question]
+      properties:
+        externalUserId:
+          type: string
+          description: ID anonim perangkat (dibuat & disimpan oleh aplikasi mobile)
+          example: device-abc123
+        topic:
+          type: string
+          example: rekursi
+        question:
+          type: string
+          example: "Apa itu rekursi?"
+
+    TanyaSesiResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            session_id:
+              type: string
+            explanation:
+              type: string
+            attempts_left:
+              type: integer
+        code:
+          type: string
+          description: Diisi hanya kalau ok=false (mis. "SERVICE_DISABLED", "TIMEOUT", "NETWORK", "HTTP_xxx")
+
+    RingkasanRequest:
+      type: object
+      required: [externalUserId, summary]
+      properties:
+        externalUserId:
+          type: string
+        summary:
+          type: string
+
+    RingkasanResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            passed:
+              type: boolean
+            status:
+              type: string
+              enum: [LOCKED, UNLOCKED]
+            final_result:
+              type: string
+              nullable: true
+        code:
+          type: string
+
+    LessonContent:
+      type: object
+      properties:
+        topic:
+          type: string
+        summary:
+          type: string
+        level:
+          type: string
+          enum: [SD, SMP]
+        lesson:
+          type: array
+          items:
+            type: object
+            properties:
+              heading:
+                type: string
+              body:
+                type: string
+        keyPoints:
+          type: array
+          items:
+            type: string
+        activity:
+          type: string
+        quiz:
+          type: array
+          items:
+            type: object
+            properties:
+              q:
+                type: string
+              options:
+                type: array
+                items:
+                  type: string
+              answer:
+                type: integer
+        resources:
+          type: array
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              url:
+                type: string
+                format: uri
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+
+security:
+  - apiKeyAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Sistem]
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Service sehat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: lensajar-core
+                  vision:
+                    type: boolean
+                  time:
+                    type: string
+                    format: date-time
+
+  /docs:
+    get:
+      tags: [Sistem]
+      summary: Dokumentasi HTML ringkas (di-serve langsung oleh server)
+      security: []
+      responses:
+        "200":
+          description: Halaman HTML dokumentasi
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /scan:
+    post:
+      tags: [Scan]
+      summary: Kirim nama objek, terima kandidat topik lintas pelajaran + video
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [object]
+              properties:
+                object:
+                  type: string
+                  example: apel
+      responses:
+        "200":
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResult'
+        "400":
+          description: Field 'object' kosong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: API key salah/tidak ada
+        "404":
+          description: Objek tidak dikenali dan Gemini tidak tersedia
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  known_objects:
+                    type: array
+                    items:
+                      type: string
+
+  /scan/image:
+    post:
+      tags: [Scan]
+      summary: Kirim foto kamera, terima objek terdeteksi + kandidat topik + video
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: byte
+                  description: Base64 JPEG/PNG/WebP (boleh dengan atau tanpa prefix data URI)
+                mimeType:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                  default: image/jpeg
+      responses:
+        "200":
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanResult'
+        "400":
+          description: Field 'image' kosong
+        "413":
+          description: Foto terlalu besar (maks ~3MB)
+        "422":
+          description: Benda di foto tidak terlihat jelas
+        "503":
+          description: Gemini (pengenalan foto) belum dikonfigurasi di server
+
+  /faq:
+    get:
+      tags: [FAQ & Sesi AI]
+      summary: FAQ konseptual statis dari PahamIn (Bagian A)
+      parameters:
+        - name: topic
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Berhasil (items bisa kosong, itu bukan error)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaqResponse'
+        "400":
+          description: Query 'topic' kosong
+
+  /tanya:
+    post:
+      tags: [FAQ & Sesi AI]
+      summary: Mulai sesi belajar AI bebas-tanya (PahamIn Bagian B)
+      description: >
+        Kuota: 5 sesi/hari per externalUserId, 100 sesi/hari per kelompok.
+        Reset 00:00 WIB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TanyaSesiRequest'
+      responses:
+        "200":
+          description: >
+            Selalu 200 — cek field `ok` di body untuk tahu berhasil/gagal
+            (lihat skema TanyaSesiResult).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TanyaSesiResult'
+        "400":
+          description: externalUserId/topic/question kosong
+
+  /tanya/{id}/ringkasan:
+    post:
+      tags: [FAQ & Sesi AI]
+      summary: Kirim ringkasan pemahaman sebagai checkpoint (maks 3 percobaan)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RingkasanRequest'
+      responses:
+        "200":
+          description: Selalu 200 — cek field `ok`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RingkasanResult'
+        "400":
+          description: externalUserId/summary kosong
+
+  /tanya/{id}:
+    get:
+      tags: [FAQ & Sesi AI]
+      summary: Detail/riwayat status satu sesi tanya-AI
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: externalUserId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Selalu 200 — cek field `ok`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RingkasanResult'
+        "400":
+          description: Query externalUserId kosong
+
+  /content/{topic}:
+    get:
+      tags: [Konten]
+      summary: Konten belajar yang dipersonalisasi untuk sebuah topik
+      description: >
+        :topic boleh berupa id modul katalog (mis. "fotosintesis") atau
+        judul topik hasil AI (id berawalan "ai-..."). Untuk topik AI,
+        materi dibuat on-demand oleh Gemini saat pertama diakses, lalu
+        di-cache in-memory. Query opsional title/subject/level/object
+        dipakai sebagai konteks tambahan saat topik belum pernah diakses.
+      parameters:
+        - name: topic
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: title
+          in: query
+          schema:
+            type: string
+        - name: subject
+          in: query
+          schema:
+            type: string
+        - name: level
+          in: query
+          schema:
+            type: string
+            enum: [SD, SMP]
+        - name: object
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LessonContent'
+        "404":
+          description: Konten belum tersedia untuk topik ini (Gemini tidak tersedia / judul kosong)
