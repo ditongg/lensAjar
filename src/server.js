@@ -1,6 +1,5 @@
 const express = require("express");
-const nobar = require("./nobar");
-const pahamin = require("./pahamin");
+const integration = require("./integrationClient");
 const app = express();
 app.use(express.json({ limit: "6mb" }));
 
@@ -477,11 +476,11 @@ app.get("/api/health", (req, res) => {
 // Ambil video kurasi NobarIlmu untuk sebuah benda, tanpa pernah membuat
 // /api/scan atau /api/scan/image gagal kalau NobarIlmu sedang bermasalah.
 async function getVideosSafe(objectName) {
-  if (!nobar.isEnabled()) return [];
+  if (!integration.isEnabled()) return [];
   try {
-    return await nobar.getVideosForObject(objectName);
+    return await integration.getVideosForObject(objectName);
   } catch (e) {
-    console.warn("[nobar] getVideosForObject gagal:", e.message);
+    console.warn("[integration] getVideosForObject gagal:", e.message);
     return [];
   }
 }
@@ -584,7 +583,7 @@ Balas HANYA JSON:
 app.get("/api/faq", requireApiKey, async (req, res) => {
   const topic = String(req.query.topic || "").trim().slice(0, 80);
   if (!topic) return res.status(400).json({ error: "Query 'topic' is required" });
-  const items = pahamin.isEnabled() ? await pahamin.getQaForTopic(topic) : [];
+  const items = integration.isEnabled() ? await integration.getQaForTopic(topic) : [];
   res.json({ topic, items });
 });
 
