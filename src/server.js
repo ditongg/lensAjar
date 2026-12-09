@@ -473,18 +473,30 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", service: "lensajar-core", vision: !!GEMINI_API_KEY, time: new Date().toISOString() });
 });
 
-// Ambil video kurasi NobarIlmu untuk sebuah benda, tanpa pernah membuat
-// /api/scan atau /api/scan/image gagal kalau NobarIlmu sedang bermasalah.
-// Hasilnya { videos, videos_status }. videos_status: "ok" | "unavailable"
-// (NobarIlmu / layanan integrasi mati) | "disabled" (belum dikonfigurasi).
-async function videoFields(objectName) {
-  if (!integration.isEnabled()) return { videos: [], videos_status: "disabled" };
+// Ambil video (kurasi NobarIlmu + fallback YouTube) untuk sebuah benda, tanpa
+// pernah membuat /api/scan atau /api/scan/image gagal kalau NobarIlmu sedang
+// bermasalah.
+// Hasilnya { videos, videos_youtube, youtube_status, videos_status }.
+//   videos          = video yang sudah dikurasi NobarIlmu (backward compat)
+//   videos_youtube  = video YouTube belum dikurasi (fallback)
+//   youtube_status  = status subsistem YouTube milik NobarIlmu sendiri
+//   videos_status: "ok" | "unavailable" (NobarIlmu / layanan integrasi mati)
+//                | "disabled" (belum dikonfigurasi)
+async function videoFields(objectName, topicHint) {
+  if (!integration.isEnabled()) {
+    return { videos: [], videos_youtube: [], youtube_status: "off", videos_status: "disabled" };
+  }
   try {
-    const r = await integration.getVideosWithStatus(objectName);
-    return { videos: r.videos, videos_status: r.status };
+    const r = await integration.getVideosWithStatus(objectName, topicHint);
+    return {
+      videos: r.curated,
+      videos_youtube: r.youtube,
+      youtube_status: r.youtubeStatus,
+      videos_status: r.status,
+    };
   } catch (e) {
     console.warn("[integration] getVideosWithStatus gagal:", e.message);
-    return { videos: [], videos_status: "unavailable" };
+    return { videos: [], videos_youtube: [], youtube_status: "unavailable", videos_status: "unavailable" };
   }
 }
 
@@ -502,11 +514,12 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
 
   const obj = findObject(objectName);
   if (obj) {
+    const candidate_topics = mergeTopics(obj, []);
     return res.json({
       object: objectName,
       detected: { id: obj.id, name: obj.name, emoji: obj.emoji },
-      candidate_topics: mergeTopics(obj, []),
-      ...(await videoFields(obj.name)),
+      candidate_topics,
+      ...(await videoFields(obj.name, candidate_topics[0]?.topic)),
     });
   }
 
@@ -526,7 +539,7 @@ app.post("/api/scan", requireApiKey, async (req, res) => {
       object: objectName,
       detected: { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       candidate_topics,
-      ...(await videoFields(name)),
+      ...(await videoFields(name, candidate_topics[0]?.topic)),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -571,7 +584,7 @@ Balas HANYA JSON:
         : { id: `ai-${slug(name)}`, name, emoji: String(ai.emoji || "🔎").slice(0, 4) },
       confidence: Number(ai.confidence) || null,
       candidate_topics,
-      ...(await videoFields(catalogObj ? catalogObj.name : name)),
+      ...(await videoFields(catalogObj ? catalogObj.name : name, candidate_topics[0]?.topic)),
     });
   } catch (e) {
     console.error("[scan/image]", e.message);
@@ -588,6 +601,43 @@ app.get("/api/faq", requireApiKey, async (req, res) => {
   if (!topic) return res.status(400).json({ error: "Query 'topic' is required" });
   const r = integration.isEnabled() ? await integration.getQaWithStatus(topic) : { items: [], status: "disabled" };
   res.json({ topic, items: r.items, status: r.status });
+});
+
+// POST /api/tanya
+// Konteks: PahamIn Bagian B — sesi belajar dengan pertanyaan bebas.
+// Body: { externalUserId, topic, question }
+app.post("/api/tanya", requireApiKey, async (req, res) => {
+  const externalUserId = String(req.body.externalUserId || "").trim().slice(0, 64);
+  const topic = String(req.body.topic || "").trim().slice(0, 80);
+  const question = String(req.body.question || "").trim().slice(0, 1000);
+  if (!externalUserId || !topic || !question) {
+    return res.status(400).json({ error: "externalUserId, topic, dan question wajib diisi" });
+  }
+  if (!integration.isEnabled()) return res.json({ ok: false, code: "SERVICE_DISABLED" });
+  const r = await integration.mulaiSesi(externalUserId, topic, question);
+  res.json(r);
+});
+
+// POST /api/tanya/:id/ringkasan
+// Body: { externalUserId, summary }
+app.post("/api/tanya/:id/ringkasan", requireApiKey, async (req, res) => {
+  const externalUserId = String(req.body.externalUserId || "").trim().slice(0, 64);
+  const summary = String(req.body.summary || "").trim().slice(0, 2000);
+  if (!externalUserId || !summary) {
+    return res.status(400).json({ error: "externalUserId dan summary wajib diisi" });
+  }
+  if (!integration.isEnabled()) return res.json({ ok: false, code: "SERVICE_DISABLED" });
+  const r = await integration.kirimRingkasan(externalUserId, req.params.id, summary);
+  res.json(r);
+});
+
+// GET /api/tanya/:id?externalUserId=
+app.get("/api/tanya/:id", requireApiKey, async (req, res) => {
+  const externalUserId = String(req.query.externalUserId || "").trim().slice(0, 64);
+  if (!externalUserId) return res.status(400).json({ error: "Query 'externalUserId' wajib diisi" });
+  if (!integration.isEnabled()) return res.json({ ok: false, code: "SERVICE_DISABLED" });
+  const r = await integration.detailSesi(externalUserId, req.params.id);
+  res.json(r);
 });
 
 // GET /api/content/:topic
