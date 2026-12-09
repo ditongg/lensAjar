@@ -6,6 +6,7 @@
 // Kalau server tidak terjangkau (offline / 5xx / timeout), fungsi data
 // memakai katalog cadangan lokal dan menandai hasil dengan source:"offline"
 // supaya aplikasi tidak crash dan tetap bisa didemokan.
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { recognizeLocal, findModule } from "../lib/catalog";
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL;
@@ -68,6 +69,36 @@ export async function request(path, { method = "GET", body, timeout = TIMEOUT_MS
 
 // ---------- Health ----------
 export const checkHealth = () => request("/health", { timeout: 5000 });
+
+// ---------- ID anonim per perangkat (dipakai sbg external_user_id PahamIn) ----------
+// LensAjar belum punya sistem login (lihat login()/register() di bawah,
+// server belum mengimplementasikannya). Supaya tetap bisa pakai fitur sesi
+// belajar PahamIn (butuh ID yang konsisten per pengguna, BUKAN email/nama),
+// kita bikin ID acak sekali per perangkat dan simpan di AsyncStorage.
+const EXTERNAL_USER_ID_KEY = "lensajar_external_user_id";
+let cachedExternalUserId = null;
+
+function randomId() {
+  const part = () => Math.random().toString(36).slice(2, 10);
+  return `u-${Date.now().toString(36)}-${part()}${part()}`;
+}
+
+export async function getExternalUserId() {
+  if (cachedExternalUserId) return cachedExternalUserId;
+  try {
+    let id = await AsyncStorage.getItem(EXTERNAL_USER_ID_KEY);
+    if (!id) {
+      id = randomId();
+      await AsyncStorage.setItem(EXTERNAL_USER_ID_KEY, id);
+    }
+    cachedExternalUserId = id;
+    return id;
+  } catch {
+    // AsyncStorage gagal (jarang) -> tetap jalan dengan ID sekali pakai
+    if (!cachedExternalUserId) cachedExternalUserId = randomId();
+    return cachedExternalUserId;
+  }
+}
 
 // ---------- Auth (subdomain generic) ----------
 export const login = (email, password) => request("/auth/login", { method: "POST", body: { email, password } });
@@ -164,6 +195,60 @@ export async function getFaq(topic) {
   }
 }
 
+// ---------- Sesi belajar PahamIn (pertanyaan bebas, dengan checkpoint) ----------
+// Dipakai di chat.js saat pertanyaan bebas user tidak cocok dengan data FAQ
+// statis. Ketiga fungsi ini TIDAK PERNAH melempar error -- hasilnya selalu
+// { ok: true, data } atau { ok: false, code, detail? }. "code" dicocokkan
+// persis oleh UI (lihat explainTanyaError di bawah), bukan lewat pesan teks.
+//
+// Alur: mulaiSesiTanya -> tampilkan data.explanation (status LOCKED) ->
+// user menulis ringkasan sendiri -> kirimRingkasanTanya -> lolos (UNLOCKED):
+// tampilkan data.final_result. Gagal: tampilkan data.feedback, user boleh
+// coba lagi selama data.attempts_left > 0.
+export async function mulaiSesiTanya(topic, question) {
+  const externalUserId = await getExternalUserId();
+  try {
+    return await request("/tanya", { method: "POST", body: { externalUserId, topic, question }, timeout: 60000 });
+  } catch (e) {
+    return { ok: false, code: "SERVICE_UNAVAILABLE" };
+  }
+}
+
+export async function kirimRingkasanTanya(sessionId, summary) {
+  const externalUserId = await getExternalUserId();
+  try {
+    return await request(`/tanya/${encodeURIComponent(sessionId)}/ringkasan`, {
+      method: "POST",
+      body: { externalUserId, summary },
+      timeout: 60000,
+    });
+  } catch (e) {
+    return { ok: false, code: "SERVICE_UNAVAILABLE" };
+  }
+}
+
+// Pesan bahasa Indonesia yang pas untuk tiap "code" error sesi belajar.
+// Dipisah dari komponen chat.js supaya gampang dites & dipakai ulang.
+export function explainTanyaError(code) {
+  switch (code) {
+    case "SERVICE_DISABLED":
+    case "DISABLED":
+      return "Fitur tanya-AI PahamIn belum diaktifkan di server.";
+    case "SERVICE_UNAVAILABLE":
+    case "NETWORK":
+    case "TIMEOUT":
+      return "PahamIn sedang tidak bisa dihubungi atau lambat merespons. Coba tanya lagi beberapa saat ya.";
+    case "QUOTA_EXCEEDED":
+      return "Kamu sudah pakai semua jatah tanya-AI hari ini (5x/hari). Coba lagi besok ya!";
+    case "PARTNER_QUOTA_EXCEEDED":
+      return "Jatah tanya-AI untuk sekolah kita sudah habis hari ini. Coba lagi besok ya!";
+    case "ATTEMPTS_EXHAUSTED":
+      return "Percobaan ringkasan untuk pertanyaan ini sudah habis. Coba tanyakan pertanyaan baru ya.";
+    default:
+      return "Lagi ada gangguan saat menghubungi PahamIn. Coba beberapa saat lagi ya.";
+  }
+}
+
 // Kontrak server lama: candidate_topics berisi { subject, topic }
 function normalizeScan(data, query) {
   const topics = (data?.candidate_topics || []).map((t) => {
@@ -179,5 +264,13 @@ function normalizeScan(data, query) {
     };
   });
   const detected = data?.detected || { id: String(data?.object || query).toLowerCase(), name: data?.object || query, emoji: "🔎" };
-  return { object: data?.object || query, detected, candidate_topics: topics, videos: Array.isArray(data?.videos) ? data.videos : [], videosStatus: data?.videos_status || "ok" };
+  return {
+    object: data?.object || query,
+    detected,
+    candidate_topics: topics,
+    videos: Array.isArray(data?.videos) ? data.videos : [],
+    videosStatus: data?.videos_status || "ok",
+    youtubeVideos: Array.isArray(data?.videos_youtube) ? data.videos_youtube : [],
+    youtubeStatus: data?.youtube_status || "ok",
+  };
 }

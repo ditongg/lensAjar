@@ -14,63 +14,16 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { T } from "../src/components/ui";
-import { getFaq } from "../src/services/ApiService";
+import { getFaq, mulaiSesiTanya, kirimRingkasanTanya, explainTanyaError } from "../src/services/ApiService";
 import { COLORS, FONTS, GRADIENTS } from "../src/lib/theme";
 
-// Layar "chatbot" per materi. Sumber datanya adalah PahamIn (kelompok
-// SakitKepala): API Q&A statis per topik, BUKAN chatbot percakapan bebas
-// dengan AI generatif. Supaya tetap terasa seperti ngobrol sama chatbot,
-// pengguna bisa KETIK pertanyaan bebas (tidak cuma pilih dari daftar) --
-// jawabannya dicari dengan mencocokkan kata kunci ke pertanyaan yang
-// sudah ada di PahamIn, lalu "diketik" dengan jeda singkat biar berasa
-// seperti direspons asisten, bukan sekadar membuka data statis.
-// Kalau tidak ada yang cukup mirip, chatbot jujur bilang tidak tahu --
-// tidak pernah mengarang jawaban.
-
-// Kata umum yang diabaikan saat mencocokkan kata kunci, supaya pertanyaan
-// seperti "apa itu rekursi" dan "kenapa pakai rekursi" sama-sama nyambung
-// ke kata kunci "rekursi".
-const STOPWORDS = new Set([
-  "apa", "apakah", "adalah", "yang", "itu", "ini", "bagaimana", "kenapa", "mengapa",
-  "dan", "di", "ke", "dari", "untuk", "dengan", "atau", "pada", "dalam", "akan",
-  "bisa", "saya", "kamu", "aku", "kok", "sih", "dong", "ya", "gimana", "tolong",
-  "jelaskan", "tentang", "contoh", "fungsi", "cara",
-]);
-
-const normalize = (s) =>
-  String(s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-const keywords = (s) => normalize(s).split(" ").filter((w) => w.length > 2 && !STOPWORDS.has(w));
-
-// Cari pertanyaan PahamIn yang kata kuncinya paling mirip dengan yang
-// diketik pengguna. null kalau tidak ada yang cukup mirip (di bawah ambang).
-function bestMatch(query, pool) {
-  const qWords = new Set(keywords(query));
-  if (!qWords.size || !pool.length) return null;
-  let best = null;
-  let bestScore = 0;
-  for (const item of pool) {
-    const qq = keywords(item.question);
-    if (!qq.length) continue;
-    const overlap = qq.filter((w) => qWords.has(w)).length;
-    const score = overlap / qq.length;
-    if (overlap > 0 && score > bestScore) {
-      bestScore = score;
-      best = item;
-    }
-  }
-  return bestScore >= 0.34 ? best : null;
-}
-
-const FALLBACKS = [
-  "Hmm, aku belum punya jawaban pasti untuk itu. Coba lihat pertanyaan di bawah, atau tanyakan ke gurumu ya.",
-  "Pertanyaan itu belum ada di data PahamIn untuk topik ini. Coba ketik dengan kata kunci lain, atau pilih dari daftar di bawah.",
-  "Aku belum bisa jawab yang itu dengan yakin. Yuk coba salah satu pertanyaan yang sudah disiapkan di bawah ini.",
-];
+// Layar "chatbot" per materi.
+// - Chip "contoh pertanyaan" (bawah layar) -> jawaban instan dari data FAQ
+//   statis PahamIn (Bagian A), gratis, tidak makan kuota.
+// - Pertanyaan yang DIKETIK bebas -> langsung ditanyakan ke PahamIn lewat
+//   sesi belajar AI (Bagian B), tanpa perlu klik tombol konfirmasi dulu.
+//   Ini makan kuota harian (5x/hari per user) dan user diminta menulis
+//   ringkasan pemahaman dulu sebelum jawaban lengkapnya dibuka.
 
 export default function Chat() {
   const { object, subject, topic } = useLocalSearchParams();
@@ -82,6 +35,11 @@ export default function Chat() {
   const [askedIds, setAskedIds] = useState(new Set());
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
+  // Sesi belajar PahamIn yang sedang berlangsung (status LOCKED, menunggu
+  // user menulis ringkasan pemahaman sebelum final_result dibuka).
+  // null kalau tidak ada sesi aktif.
+  const [session, setSession] = useState(null);
+  const [sessionBusy, setSessionBusy] = useState(false);
   const scrollRef = useRef(null);
 
   useEffect(() => {
@@ -101,8 +59,8 @@ export default function Chat() {
 
   const scrollDown = () => requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
 
-  // Balas dengan jeda singkat + "sedang mengetik", biar berasa direspons
-  // chatbot beneran walau sumbernya data statis.
+  // Balas dengan jeda singkat + "sedang mengetik", dipakai buat jawaban
+  // instan dari chip (data statis, tidak ada jeda jaringan sama sekali).
   const reply = (botText, matchedId) => {
     setTyping(true);
     scrollDown();
@@ -115,34 +73,97 @@ export default function Chat() {
     }, delay);
   };
 
-  // Ketuk salah satu chip pertanyaan yang disarankan.
+  // Tambahkan balasan bot langsung ke thread, tanpa jeda buatan -- dipakai
+  // setelah menunggu jawaban asli dari PahamIn (yang sudah ada jeda
+  // jaringannya sendiri, bisa sampai puluhan detik).
+  const replyNow = (botText) => {
+    setThread((t) => [...t, { id: `b-${Date.now()}`, from: "bot", text: botText }]);
+    scrollDown();
+  };
+
+  // Ketuk salah satu chip pertanyaan yang disarankan -> jawaban instan dari
+  // data FAQ statis PahamIn (Bagian A), tidak makan kuota AI.
   const ask = (q) => {
-    if (typing) return;
+    if (typing || sessionBusy) return;
     setThread((t) => [...t, { id: `u-${q.id}-${Date.now()}`, from: "user", text: q.question }]);
     scrollDown();
     reply(q.answer, q.id);
   };
 
-  // Ketik pertanyaan sendiri -> dicocokkan ke data PahamIn.
+  // Mulai sesi belajar PahamIn (Bagian B, motong 1 kuota harian). Dipanggil
+  // langsung setiap kali user mengetik & mengirim pertanyaan bebas, tanpa
+  // tombol konfirmasi dulu. Bisa menunggu sampai ~1 menit (endpoint ini
+  // memanggil AI di balik layar).
+  const startTanyaSesi = async (question) => {
+    setSessionBusy(true);
+    setTyping(true);
+    scrollDown();
+    const r = await mulaiSesiTanya(topic || object || "", question);
+    setTyping(false);
+    setSessionBusy(false);
+    if (!r.ok) {
+      replyNow(explainTanyaError(r.code));
+      return;
+    }
+    setSession({ id: r.data.session_id, attemptsLeft: r.data.attempts_left });
+    replyNow(r.data.explanation);
+  };
+
+  // Ketik pertanyaan sendiri -> langsung ditanyakan ke PahamIn (AI).
   const send = () => {
     const value = text.trim();
-    if (!value || typing) return;
+    if (!value || typing || sessionBusy) return;
     setText("");
     setThread((t) => [...t, { id: `u-${Date.now()}`, from: "user", text: value }]);
     scrollDown();
+    startTanyaSesi(value);
+  };
 
-    const match = bestMatch(value, questions);
-    if (match) {
-      reply(match.answer, match.id);
-    } else {
-      reply(FALLBACKS[Math.floor(Math.random() * FALLBACKS.length)]);
+  // Kirim ringkasan pemahaman (checkpoint). Lolos -> final_result dibuka.
+  // Gagal -> feedback + sisa percobaan; percobaan habis -> sesi ditutup,
+  // user diajak mulai pertanyaan baru (tidak akan pernah dapat final_result
+  // untuk sesi ini lagi, sesuai aturan PahamIn).
+  const submitRingkasan = async () => {
+    const value = text.trim();
+    if (!value || sessionBusy || typing || !session) return;
+    if (value.length < 30) {
+      replyNow("Ringkasannya masih kependekan (minimal 30 karakter) -- coba jelaskan lagi dengan kata-katamu sendiri ya.");
+      return;
     }
+    setText("");
+    setThread((t) => [...t, { id: `u-sum-${Date.now()}`, from: "user", text: value }]);
+    scrollDown();
+    setSessionBusy(true);
+    const r = await kirimRingkasanTanya(session.id, value);
+    setSessionBusy(false);
+    if (!r.ok) {
+      replyNow(explainTanyaError(r.code));
+      setSession(null);
+      return;
+    }
+    const d = r.data;
+    if (d.passed) {
+      replyNow(`${d.feedback}\n\n${d.final_result}`);
+      setSession(null);
+    } else if (d.locked_final || d.attempts_left <= 0) {
+      replyNow(`${d.feedback}\n\nPercobaanmu untuk pertanyaan ini sudah habis. Coba tanyakan pertanyaan baru ya.`);
+      setSession(null);
+    } else {
+      replyNow(`${d.feedback}\n\nCoba tulis ringkasan yang lebih lengkap lagi ya (sisa percobaan: ${d.attempts_left}).`);
+      setSession((s) => ({ ...s, attemptsLeft: d.attempts_left }));
+    }
+  };
+
+  const handleSubmit = () => (session ? submitRingkasan() : send());
+  const cancelSession = () => {
+    setSession(null);
+    setText("");
   };
 
   const remaining = useMemo(() => questions.filter((q) => !askedIds.has(q.id)), [questions, askedIds]);
   const greeting = topic
-    ? `Halo! Aku bisa bantu jawab soal "${topic}". Ketik pertanyaanmu, atau ketuk salah satu contoh di bawah.`
-    : "Halo! Ketik pertanyaanmu, atau ketuk salah satu contoh di bawah.";
+    ? `Halo! Ketik pertanyaanmu soal "${topic}" dan aku tanyakan langsung ke PahamIn (AI), atau ketuk salah satu contoh di bawah buat jawaban instan.`
+    : "Halo! Ketik pertanyaanmu dan aku tanyakan langsung ke PahamIn (AI), atau ketuk salah satu contoh di bawah buat jawaban instan.";
 
   return (
     <LinearGradient colors={GRADIENTS.haze} style={{ flex: 1 }}>
@@ -162,9 +183,9 @@ export default function Chat() {
         </View>
 
         <View style={styles.banner}>
-          <Ionicons name="information-circle-outline" size={14} color="#5B4A9E" />
+          <Ionicons name="sparkles-outline" size={14} color="#5B4A9E" />
           <T size={11.5} color="#4A3B82" style={{ flex: 1 }}>
-            Jawaban berdasarkan data PahamIn (kelompok SakitKepala) untuk topik ini, bukan AI generatif bebas.
+            Pertanyaan yang kamu ketik dijawab langsung oleh AI PahamIn (kelompok SakitKepala). Jatah tanya-AI terbatas 5x/hari, dan kamu akan diminta menulis ringkasan pemahaman dulu sebelum lihat jawaban lengkap.
           </T>
         </View>
 
@@ -206,19 +227,40 @@ export default function Chat() {
               <View style={[styles.bubble, styles.bubbleBot]}>
                 <T size={14} color={COLORS.muted} style={{ lineHeight: 20 }}>
                   {faqStatus === "unavailable"
-                    ? "Layanan Q&A PahamIn sedang tidak bisa dihubungi (bukan berarti topik ini tidak ada datanya). Coba lagi beberapa saat, atau tanyakan ke guru/orang tuamu dulu ya."
+                    ? "Contoh pertanyaan siap-pakai sedang tidak bisa dimuat, tapi kamu tetap bisa ketik pertanyaan bebas -- akan ditanyakan langsung ke PahamIn (AI)."
                     : faqStatus === "disabled"
-                      ? "Fitur tanya-jawab PahamIn belum diaktifkan di server. Coba tanyakan ke guru atau orang tuamu ya!"
-                      : "Belum ada data pertanyaan dari PahamIn untuk topik ini. Kamu tetap bisa coba tanya, tapi aku mungkin belum bisa jawab -- coba juga tanyakan ke guru atau orang tuamu ya!"}
+                      ? "Fitur contoh pertanyaan belum diaktifkan di server, tapi kamu tetap bisa ketik pertanyaan bebas -- akan ditanyakan langsung ke PahamIn (AI)."
+                      : "Belum ada contoh pertanyaan siap-pakai untuk topik ini. Coba ketik pertanyaanmu sendiri -- akan ditanyakan langsung ke PahamIn (AI)."}
                 </T>
               </View>
             )}
           </ScrollView>
 
-          {remaining.length > 0 && (
+          {sessionBusy && (
+            <View style={styles.sessionBanner}>
+              <ActivityIndicator color="#5B4A9E" size="small" />
+              <T size={11.5} color="#4A3B82" style={{ flex: 1 }}>
+                Menghubungi PahamIn (AI)... bisa sampai 1 menit.
+              </T>
+            </View>
+          )}
+
+          {session && !sessionBusy && (
+            <View style={styles.sessionBanner}>
+              <Ionicons name="lock-closed-outline" size={15} color="#5B4A9E" style={{ marginTop: 1 }} />
+              <T size={11.5} color="#4A3B82" style={{ flex: 1 }}>
+                Tulis ringkasan pemahamanmu pakai kata-kata sendiri (jangan menyalin penjelasan) buat buka jawaban lengkapnya. Sisa percobaan: {session.attemptsLeft}.
+              </T>
+              <Pressable onPress={cancelSession} hitSlop={8} disabled={sessionBusy}>
+                <T size={11.5} w="bold" color="#5B4A9E">Batal</T>
+              </Pressable>
+            </View>
+          )}
+
+          {!session && !sessionBusy && remaining.length > 0 && (
             <View style={styles.suggestWrap}>
               <T size={11.5} color={COLORS.muted} style={{ marginBottom: 8, marginLeft: 4 }}>
-                Contoh pertanyaan
+                Contoh pertanyaan (jawaban instan)
               </T>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
                 {remaining.map((q) => (
@@ -237,21 +279,21 @@ export default function Chat() {
             <TextInput
               value={text}
               onChangeText={setText}
-              placeholder="Ketik pertanyaanmu..."
+              placeholder={session ? "Tulis ringkasan pemahamanmu..." : "Ketik pertanyaanmu..."}
               placeholderTextColor="#B5B2C9"
               style={styles.input}
               returnKeyType="send"
-              onSubmitEditing={send}
-              editable={!typing}
+              onSubmitEditing={handleSubmit}
+              editable={!typing && !sessionBusy}
               multiline
             />
             <Pressable
-              onPress={send}
-              disabled={typing || !text.trim()}
-              style={[styles.sendBtn, (typing || !text.trim()) && { opacity: 0.5 }]}
-              accessibilityLabel="Kirim pertanyaan"
+              onPress={handleSubmit}
+              disabled={typing || sessionBusy || !text.trim()}
+              style={[styles.sendBtn, (typing || sessionBusy || !text.trim()) && { opacity: 0.5 }]}
+              accessibilityLabel={session ? "Kirim ringkasan" : "Kirim pertanyaan"}
             >
-              <Ionicons name="send" size={18} color="#fff" />
+              {sessionBusy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="send" size={18} color="#fff" />}
             </Pressable>
           </View>
         </KeyboardAvoidingView>
@@ -270,6 +312,7 @@ const styles = StyleSheet.create({
   bubbleUser: { backgroundColor: COLORS.primary, alignSelf: "flex-end", borderBottomRightRadius: 4 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.primary },
   suggestWrap: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, borderTopWidth: 1, borderTopColor: "rgba(0,0,0,0.06)" },
+  sessionBanner: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginHorizontal: 16, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: "#ECE8FB" },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#fff", borderWidth: 1, borderColor: "#E7E3FA", borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 },
   inputRow: { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 14 },
   input: { flex: 1, fontFamily: FONTS.semibold, fontSize: 15, color: COLORS.text, backgroundColor: "#fff", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 12, borderWidth: 1.5, borderColor: "#DCD4FF", maxHeight: 100 },
