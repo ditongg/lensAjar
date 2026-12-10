@@ -15,6 +15,8 @@ services:
       - GEMINI_FALLBACK_MODEL=${GEMINI_FALLBACK_MODEL:-}
       - INTEGRATION_SERVICE_URL=${INTEGRATION_SERVICE_URL:-}
       - INTEGRATION_API_KEY=${INTEGRATION_API_KEY:-}
+    volumes:
+      - ./data:/app/data   # persist database SQLite (OBJECTS/MODULES) di luar container
     mem_limit: 256m
     cpus: 0.5
 
